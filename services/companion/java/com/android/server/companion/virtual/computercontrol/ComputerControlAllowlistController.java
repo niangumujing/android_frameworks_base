@@ -101,6 +101,8 @@ final class ComputerControlAllowlistController implements DeviceConfig.OnPropert
     // In debuggable builds, we can have a list of "super agents" (defined by a config resource)
     // which are allowed to automate any app.
     private final SignedPackageList mSuperAgentPackages = new SignedPackageList();
+    // Pre-installed platform-signed system agents allowed across user and userdebug builds.
+    private final Set<String> mTrustedPlatformAgentPackages = new ArraySet<>();
     // List of automatable apps per agent package uid, package name.
     // Maps: Agent UID -> (Agent Package Name -> Set of Target Package Names)
     @GuardedBy("mPerAgentAutomatableAppList")
@@ -148,6 +150,17 @@ final class ComputerControlAllowlistController implements DeviceConfig.OnPropert
             mSuperAgentPackages.setSignedPackages(new SignedPackages(superAgents));
         } catch (Resources.NotFoundException e) {
             Slog.e(TAG, "superAgentPackages not found in resources", e);
+        }
+        try {
+            final String[] trustedAgents =
+                    resources.getStringArray(R.array.config_computerControlTrustedPlatformAgents);
+            for (int i = 0; i < trustedAgents.length; ++i) {
+                if (!TextUtils.isEmpty(trustedAgents[i])) {
+                    mTrustedPlatformAgentPackages.add(trustedAgents[i]);
+                }
+            }
+        } catch (Resources.NotFoundException e) {
+            Slog.w(TAG, "trustedPlatformAgentPackages not found in resources", e);
         }
     }
 
@@ -228,6 +241,11 @@ final class ComputerControlAllowlistController implements DeviceConfig.OnPropert
             Slog.i(TAG, "isPackageAllowedToCreateSession: Found super agent " + packageName);
             return true;
         }
+        if (isTrustedPlatformAgent(packageUid, packageName, packageManager)) {
+            Slog.i(TAG, "isPackageAllowedToCreateSession: Found trusted platform agent "
+                    + packageName);
+            return true;
+        }
 
         // Manually enforce the computer control session creation permission for non-super-agents.
         mContext.enforceCallingOrSelfPermission(
@@ -293,6 +311,12 @@ final class ComputerControlAllowlistController implements DeviceConfig.OnPropert
             Slog.i(TAG, "isPackageAllowedToCreateSession: Found super agent " + packageName);
             return true;
         }
+        final int packageUid = getPackageUidForUser(packageName, packageManager, userId);
+        if (isTrustedPlatformAgent(packageUid, packageName, packageManager)) {
+            Slog.i(TAG, "isPackageApprovedToRunAutomation: Found trusted platform agent "
+                    + packageName);
+            return true;
+        }
         final boolean isInAllowlist = mSessionOwnerAllowlist.anyMatch(packageName, signingDetails);
         Slog.i(TAG, "isPackageAllowedToCreateSession: Is there any allowlist entry for "
                 + packageName + " : " + isInAllowlist);
@@ -353,6 +377,17 @@ final class ComputerControlAllowlistController implements DeviceConfig.OnPropert
         }
 
         final int sessionOwnerUid = getPackageUid(agentPackage, packageManager);
+        if (isTrustedPlatformAgent(sessionOwnerUid, agentPackage, packageManager)) {
+            if (INCLUDE_EVERYTHING_WILDCARD.equals(targetPackage)) {
+                return true;
+            }
+            if (Objects.equals(packageManager.getPermissionControllerPackageName(),
+                    targetPackage)) {
+                Slog.i(TAG, "isPackageAutomatable: Cannot automate permission controller");
+                return false;
+            }
+            return packageManager.getLaunchIntentForPackage(targetPackage) != null;
+        }
         final boolean isTestAgent = isTestAgent(sessionOwnerUid, agentPackage, packageManager);
         return isPackageTargetableForAutomation(targetPackage,
                 Binder.getCallingUserHandle().getIdentifier(), isTestAgent);
@@ -614,9 +649,14 @@ final class ComputerControlAllowlistController implements DeviceConfig.OnPropert
 
     private static int getPackageUid(@NonNull String packageName,
             @NonNull PackageManager packageManager) {
+        return getPackageUidForUser(packageName, packageManager,
+                Binder.getCallingUserHandle().getIdentifier());
+    }
+
+    private static int getPackageUidForUser(@NonNull String packageName,
+            @NonNull PackageManager packageManager, int userId) {
         try {
-            return packageManager.getPackageUidAsUser(packageName,
-                    Binder.getCallingUserHandle().getIdentifier());
+            return packageManager.getPackageUidAsUser(packageName, userId);
         } catch (PackageManager.NameNotFoundException e) {
             Slog.e(TAG, "Failed to get uid for " + packageName, e);
             return Process.INVALID_UID;
@@ -641,11 +681,35 @@ final class ComputerControlAllowlistController implements DeviceConfig.OnPropert
 
     boolean isTestAgent(int packageUid, @Nullable String packageName,
             @NonNull PackageManager packageManager) {
+        if (isTrustedPlatformAgent(packageUid, packageName, packageManager)) {
+            return false;
+        }
         if (hasComputerControlAccessPermission(packageUid) && packageUid != Process.SHELL_UID) {
             return false;
         }
         final ApplicationInfo appInfo = getApplicationInfo(packageName, packageManager);
         return appInfo != null && isPackageTestOnly(appInfo);
+    }
+
+    boolean isTrustedPlatformAgent(@NonNull ComputerControlSessionRequest request) {
+        return isTrustedPlatformAgent(request.ownerUid(), request.ownerPackageName(),
+                request.ownerPackageManager());
+    }
+
+    boolean isTrustedPlatformAgent(int packageUid, @Nullable String packageName,
+            @NonNull PackageManager packageManager) {
+        if (packageUid == Process.ROOT_UID || packageUid == Process.SHELL_UID) {
+            return true;
+        }
+        if (packageName == null || !mTrustedPlatformAgentPackages.contains(packageName)) {
+            return false;
+        }
+        final ApplicationInfo appInfo = getApplicationInfo(packageName, packageManager);
+        if (appInfo == null || !appInfo.isSystemApp()) {
+            return false;
+        }
+        return packageManager.checkSignatures("android", packageName)
+                == PackageManager.SIGNATURE_MATCH;
     }
 
     /**
@@ -681,6 +745,9 @@ final class ComputerControlAllowlistController implements DeviceConfig.OnPropert
     private static boolean isPackageAssociatedToCallingUid(int packageUid,
             @NonNull String packageName) {
         final int callingUid = Binder.getCallingUid();
+        if (callingUid == Process.ROOT_UID && packageUid == Process.SHELL_UID) {
+            return true;
+        }
         if (packageUid != callingUid) {
             Slog.w(TAG, "Package with name " + packageName + " is not owned by calling uid "
                     + callingUid);

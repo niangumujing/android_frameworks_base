@@ -48,6 +48,9 @@ interface IComputerControlSession {
     /* Injects a swipe event into the trusted virtual display. */
     void swipe(int fromX, int fromY, int toX, int toY);
 
+    /* Injects a swipe event with custom duration (ms) into the trusted virtual display. */
+    void swipeWithDuration(int fromX, int fromY, int toX, int toY, long durationMs);
+
     /** Injects a long press event into the trusted virtual display. */
     void longPress(int x, int y);
 
@@ -66,8 +69,30 @@ interface IComputerControlSession {
      */
     void insertText(in String text, boolean replaceExisting, boolean commit);
 
+    /**
+     * Inserts text into the current active input connection and reports whether an active
+     * input connection accepted the text.
+     */
+    boolean insertTextWithResult(in String text, boolean replaceExisting, boolean commit);
+
     /** Performs computer control action on the computer control display. */
     void performAction(int actionCode);
+
+    /** Sends an arbitrary Android KeyEvent keycode to the trusted virtual display. */
+    void sendKeyEvent(int keyCode);
+
+    /**
+     * Moves the top visible task on the session display to the user's main display and returns its
+     * task ID (or -1 if none). When {@code keepSession} is true, the session stays open in a
+     * paused/blocked state so the task can later be pulled back with {@link #returnTaskToSession}.
+     */
+    int handOverTopTask(boolean keepSession);
+
+    /**
+     * Moves a previously handed-off task from the main display back into this session display and
+     * resumes the session.
+     */
+    boolean returnTaskToSession(int taskId);
 
     /** Attaches a notification to the session, to make it non-dismissable. */
     // TODO(b/483645569): Remove when agents start passing a notification as part of the

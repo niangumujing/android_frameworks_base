@@ -84,6 +84,14 @@ public final class ComputerControlSession implements AutoCloseable {
     /** Overall timeout for a screenshot request to complete. */
     private static final int SCREENSHOT_TIMEOUT_MS = 5000;
 
+    /**
+     * Wildcard target package name accepted for trusted platform agents to allow automating any
+     * installed launchable app (excluding the permission controller).
+     *
+     * @hide
+     */
+    public static final String TARGET_PACKAGE_WILDCARD = "*";
+
     /** @hide */
     public static final String ACTION_REQUEST_ACCESS =
             "android.companion.virtual.computercontrol.action.REQUEST_ACCESS";
@@ -264,6 +272,7 @@ public final class ComputerControlSession implements AutoCloseable {
     private final Handler mHandler;
     @NonNull
     private final IComputerControlSession mSession;
+    private final int mDisplayId;
     @NonNull
     private final Size mDisplaySize;
 
@@ -341,6 +350,7 @@ public final class ComputerControlSession implements AutoCloseable {
         mHandlerThread.start();
         mHandler = new Handler(mHandlerThread.getLooper());
         mSession = Objects.requireNonNull(session);
+        mDisplayId = displayId;
         mOnClosedRunnable = onClosedRunnable;
         mA11yManager = a11yManager;
 
@@ -405,6 +415,35 @@ public final class ComputerControlSession implements AutoCloseable {
     public void handOverApplications() {
         try {
             mSession.handOverApplications();
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
+    }
+
+    /**
+     * Moves the top visible task on this session's display to the user's main display.
+     *
+     * @param keepSession whether to keep this session alive (blocked/paused) for later resumption.
+     * @return the moved task ID, or {@code -1} if no task was available.
+     * @hide
+     */
+    public int handOverTopTask(boolean keepSession) {
+        try {
+            return mSession.handOverTopTask(keepSession);
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
+    }
+
+    /**
+     * Pulls a previously handed-off task from the main display back to this session's display and
+     * resumes the session.
+     *
+     * @hide
+     */
+    public boolean returnTaskToSession(int taskId) {
+        try {
+            return mSession.returnTaskToSession(taskId);
         } catch (RemoteException e) {
             throw e.rethrowFromSystemServer();
         }
@@ -655,6 +694,25 @@ public final class ComputerControlSession implements AutoCloseable {
     }
 
     /**
+     * Sends a swipe event with an explicit duration (in milliseconds).
+     *
+     * @hide
+     */
+    public void swipe(
+            @IntRange(from = 0) int fromX, @IntRange(from = 0) int fromY,
+            @IntRange(from = 0) int toX, @IntRange(from = 0) int toY,
+            long durationMs) {
+        validateTouchCoordinates(fromX, fromY);
+        validateTouchCoordinates(toX, toY);
+        try {
+            mSession.swipeWithDuration(fromX, fromY, toX, toY, durationMs);
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
+        mAccessibilityProxy.resetStabilityState(UNSTABLE_REASON_CALLER_INTERACTION);
+    }
+
+    /**
      * Sends a long press event to the computer control session for the given coordinates.
      *
      * <p>The coordinates are in relative display space, e.g. (0.5, 0.5) is the center of the
@@ -691,10 +749,44 @@ public final class ComputerControlSession implements AutoCloseable {
         mAccessibilityProxy.resetStabilityState(UNSTABLE_REASON_CALLER_INTERACTION);
     }
 
+    /**
+     * Inserts text into the active input connection and reports whether an active input connection
+     * accepted the text.
+     *
+     * @hide
+     */
+    public boolean insertTextWithResult(
+            @NonNull String text, boolean replaceExisting, boolean commit) {
+        final boolean inserted;
+        try {
+            inserted = mSession.insertTextWithResult(text, replaceExisting, commit);
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
+        if (inserted) {
+            mAccessibilityProxy.resetStabilityState(UNSTABLE_REASON_CALLER_INTERACTION);
+        }
+        return inserted;
+    }
+
     /** Perform provided action on the trusted virtual display. */
     public void performAction(@Action int actionCode) {
         try {
             mSession.performAction(actionCode);
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
+        mAccessibilityProxy.resetStabilityState(UNSTABLE_REASON_CALLER_INTERACTION);
+    }
+
+    /**
+     * Sends an Android KeyEvent keycode to the trusted virtual display.
+     *
+     * @hide
+     */
+    public void sendKeyEvent(int keyCode) {
+        try {
+            mSession.sendKeyEvent(keyCode);
         } catch (RemoteException e) {
             throw e.rethrowFromSystemServer();
         }
@@ -716,6 +808,11 @@ public final class ComputerControlSession implements AutoCloseable {
         } catch (RemoteException e) {
             throw e.rethrowFromSystemServer();
         }
+    }
+
+    /** Get the display ID of the session's virtual display. @hide */
+    public int getDisplayId() {
+        return mDisplayId;
     }
 
     /** Get the size of the session's display. */

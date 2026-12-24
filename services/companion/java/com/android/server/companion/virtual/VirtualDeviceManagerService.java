@@ -583,7 +583,7 @@ public class VirtualDeviceManagerService extends SystemService implements Watchd
         @PermissionManuallyEnforced
         @Override // Binder call
         public void requestComputerControlSession(
-                @NonNull IApplicationThread appThread,
+                @Nullable IApplicationThread appThread,
                 @NonNull AttributionSource attributionSource,
                 @NonNull ComputerControlSessionParams params,
                 @NonNull IComputerControlSessionCallback callback) {
@@ -591,7 +591,6 @@ public class VirtualDeviceManagerService extends SystemService implements Watchd
                 throw new IllegalStateException(
                         "Cannot create ComputerControlSession - flag disabled");
             }
-            Objects.requireNonNull(appThread);
             Objects.requireNonNull(attributionSource);
             Objects.requireNonNull(params);
             Objects.requireNonNull(callback);

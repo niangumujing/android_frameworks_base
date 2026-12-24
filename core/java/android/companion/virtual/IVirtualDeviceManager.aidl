@@ -61,7 +61,7 @@ interface IVirtualDeviceManager {
      */
     @PermissionManuallyEnforced
     void requestComputerControlSession(
-            in IApplicationThread appThread, in AttributionSource attributionSource,
+            in @nullable IApplicationThread appThread, in AttributionSource attributionSource,
             in ComputerControlSessionParams params, in IComputerControlSessionCallback callback);
 
     /**

@@ -7590,6 +7590,13 @@
     <string-array name="config_computerControlKnownSuperAgents" translatable="false">
     </string-array>
 
+    <!-- Package names of pre-installed platform-signed system agents allowed to create
+         ComputerControl sessions across user and userdebug builds without interactive consent or
+         ROLE_ASSISTANT gating. Each entry is verified at runtime to be a system app signed with
+         the platform certificate. -->
+    <string-array name="config_computerControlTrustedPlatformAgents" translatable="false">
+    </string-array>
+
     <!-- Physical address of the display that will be used as reference for display size for running
          computer control automations.
          Primarily to be used for devices with multiple displays (like foldables) where you would

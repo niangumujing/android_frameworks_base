@@ -6322,6 +6322,7 @@
   <java-symbol type="bool" name="config_useAutoSuspend" />
 
   <java-symbol type="array" name="config_computerControlKnownSuperAgents" />
+  <java-symbol type="array" name="config_computerControlTrustedPlatformAgents" />
   <java-symbol type="string" name="config_computerControlReferenceDisplayPhysicalAddress" />
 
   <!-- Biometric dangling notification strings -->

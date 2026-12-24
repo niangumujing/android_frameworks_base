@@ -178,6 +178,11 @@ public final class ComputerControlSessionProcessor {
         validateRequest(request);
         startHandlerThreadIfNeeded();
 
+        if (mAllowlistController.isTrustedPlatformAgent(request)) {
+            mHandler.post(() -> createSession(request));
+            return;
+        }
+
         final int opResult = mAppOpsManager.noteOpNoThrow(
                 AppOpsManager.OP_COMPUTER_CONTROL, request.attributionSource(),
                 "create session");
@@ -550,6 +555,7 @@ public final class ComputerControlSessionProcessor {
         // reported deviceId is valid.
         if (request.params().getTargetComputerControlVersion()
                         >= MIN_COMPUTER_CONTROL_VERSION_FOR_ANDROID_17
+                && !mAllowlistController.isTrustedPlatformAgent(request)
                 // This returns true only if the uid has a visible non-toast window on any display.
                 && !isUidForeground(
                         request.ownerUid(), request.attributionSource().getDeviceId())) {

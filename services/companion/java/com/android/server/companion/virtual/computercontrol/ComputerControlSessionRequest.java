@@ -17,6 +17,7 @@
 package com.android.server.companion.virtual.computercontrol;
 
 import android.annotation.NonNull;
+import android.annotation.Nullable;
 import android.annotation.UserIdInt;
 import android.app.IApplicationThread;
 import android.app.NotificationManager;
@@ -37,7 +38,7 @@ import java.util.Objects;
  */
 public record ComputerControlSessionRequest(
         // Provided fields
-        @NonNull IApplicationThread appThread,
+        @Nullable IApplicationThread appThread,
         @NonNull AttributionSource attributionSource,
         @NonNull ComputerControlSessionParams params,
         @NonNull IComputerControlSessionCallback callback,
@@ -56,7 +57,7 @@ public record ComputerControlSessionRequest(
     /** Creates a new request. */
     public static ComputerControlSessionRequest create(
             @NonNull Context context,
-            @NonNull IApplicationThread appThread,
+            @Nullable IApplicationThread appThread,
             @NonNull AttributionSource attributionSource,
             @NonNull ComputerControlSessionParams params,
             @NonNull IComputerControlSessionCallback callback) {

@@ -32,6 +32,7 @@ import android.annotation.Nullable;
 import android.annotation.SuppressLint;
 import android.annotation.UserIdInt;
 import android.app.ActivityOptions;
+import android.app.ActivityTaskManager;
 import android.app.AppOpsManager;
 import android.app.KeyguardManager;
 import android.app.Notification;
@@ -62,6 +63,8 @@ import android.hardware.display.VirtualDisplayConfig;
 import android.hardware.input.VirtualDpad;
 import android.hardware.input.VirtualDpadConfig;
 import android.hardware.input.VirtualKeyEvent;
+import android.hardware.input.VirtualKeyboard;
+import android.hardware.input.VirtualKeyboardConfig;
 import android.hardware.input.VirtualTouchEvent;
 import android.hardware.input.VirtualTouchscreen;
 import android.hardware.input.VirtualTouchscreenConfig;
@@ -169,8 +172,11 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
     private static final int VENDOR_ID = 0x0000;
     @VisibleForTesting
     static final int PRODUCT_ID_DPAD = 0xCC01;
+    private static final int PRODUCT_ID_KEYBOARD = 0xCC02;
     @VisibleForTesting
     static final int PRODUCT_ID_TOUCHSCREEN = 0xCC03;
+    private static final long MIN_SWIPE_DURATION_MS = 50L;
+    private static final long MAX_SWIPE_DURATION_MS = 2000L;
 
     private final String mTraceTrack = "ComputerControlSessionImpl#"
             + System.identityHashCode(this);
@@ -188,6 +194,11 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
     private final String mReferenceDisplayAddress;
     private final VirtualTouchscreen mVirtualTouchscreen;
     private final VirtualDpad mVirtualDpad;
+    private final Object mVirtualKeyboardLock = new Object();
+    @GuardedBy("mVirtualKeyboardLock")
+    @Nullable
+    private VirtualKeyboard mVirtualKeyboard;
+    private final String mInputDeviceNamePrefix;
     private final ComputerControlAudioCapture mAudioCapture;
     private final ComputerControlAudioInjector mAudioInjector;
 
@@ -307,6 +318,14 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
 
     // Whether this is a session only intended for testing ComputerControl functionality.
     private final boolean mIsTestSession;
+    // Whether the session owner is a pre-installed platform-signed trusted agent or shell/root.
+    private final boolean mIsTrustedPlatformAgent;
+    // Whether the trusted platform agent requested wildcard ("*") target package access.
+    private final boolean mAllowAllTargetPackages;
+    @Nullable
+    private final String mPermissionControllerPackage;
+    // Keeps the session alive across onDisplayEmpty while a handed-off task is on the main display.
+    private volatile boolean mKeepSessionWhileEmpty = false;
 
     private final Object mWindowDrawLock = new Object();
     // Whether a window draw as a result of a screenshot request is in progress.
@@ -402,8 +421,14 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
         mScheduler = scheduler;
         mLifecycle = new SessionLifecycle(mScheduler, mStateTransitions);
 
-        mIsTestSession = mAllowlistController.isTestAgent(request.ownerUid(),
-                request.ownerPackageName(), request.ownerPackageManager());
+        mIsTrustedPlatformAgent = mAllowlistController.isTrustedPlatformAgent(request);
+        mIsTestSession = !mIsTrustedPlatformAgent && mAllowlistController.isTestAgent(
+                request.ownerUid(), request.ownerPackageName(), request.ownerPackageManager());
+        mPermissionControllerPackage =
+                request.ownerPackageManager().getPermissionControllerPackageName();
+        mAllowAllTargetPackages = mIsTrustedPlatformAgent
+                && request.params().getTargetPackageNames()
+                        .contains(ComputerControlSession.TARGET_PACKAGE_WILDCARD);
 
         mOnClosedListener = onClosedListener;
         mWindowManagerInternal = LocalServices.getService(WindowManagerInternal.class);
@@ -473,6 +498,7 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
 
             final String inputDeviceNamePrefix =
                     createInputDeviceNamePrefix(request.ownerPackageName());
+            mInputDeviceNamePrefix = inputDeviceNamePrefix;
 
             final String dpadName = inputDeviceNamePrefix + "-dpad";
             final VirtualDpadConfig virtualDpadConfig =
@@ -590,6 +616,9 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
     }
 
     boolean isAutomatingPackage(@NonNull String packageName) {
+        if (mAllowAllTargetPackages) {
+            return !Objects.equals(mPermissionControllerPackage, packageName);
+        }
         synchronized (mAllowlistedPackages) {
             return mAllowlistedPackages.contains(packageName);
         }
@@ -657,12 +686,14 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
                     "Trying to launch " + packageName + " which is not allowlisted");
         }
 
-        synchronized (mAllowlistedPackages) {
-            if (!mAllowlistedPackages.contains(packageName)) {
-                throw new IllegalArgumentException(
-                        "Trying to launch "
-                                + packageName
-                                + " which is not a target package for the current session");
+        if (!mAllowAllTargetPackages) {
+            synchronized (mAllowlistedPackages) {
+                if (!mAllowlistedPackages.contains(packageName)) {
+                    throw new IllegalArgumentException(
+                            "Trying to launch "
+                                    + packageName
+                                    + " which is not a target package for the current session");
+                }
             }
         }
 
@@ -687,9 +718,56 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
 
     @Override
     public void handOverApplications() {
+        mKeepSessionWhileEmpty = false;
         Binder.withCleanCallingIdentity(
                 () -> moveAllTasks(mVirtualDisplayId, mMainDisplayId));
         close(CLOSE_REASON_SESSION_EMPTY);
+    }
+
+    @Override
+    public int handOverTopTask(boolean keepSession) {
+        final int taskId = Binder.withCleanCallingIdentity(() -> getTopTaskId(mVirtualDisplayId));
+        if (taskId < 0) {
+            return -1;
+        }
+        if (keepSession) {
+            mKeepSessionWhileEmpty = true;
+            cancelDisplayEmptyScheduledAction();
+            notifyBlocked();
+        } else {
+            mKeepSessionWhileEmpty = false;
+        }
+        Binder.withCleanCallingIdentity(() -> {
+            try {
+                ActivityTaskManager.getService().moveRootTaskToDisplay(taskId, mMainDisplayId);
+            } catch (RemoteException e) {
+                throw e.rethrowFromSystemServer();
+            }
+        });
+        if (!keepSession) {
+            close(CLOSE_REASON_SESSION_EMPTY);
+        }
+        return taskId;
+    }
+
+    @Override
+    public boolean returnTaskToSession(int taskId) {
+        if (!mIsTrustedPlatformAgent || taskId < 0) {
+            return false;
+        }
+        if (mLifecycle.getCurrentState() instanceof LifecycleState.Closed) {
+            return false;
+        }
+        Binder.withCleanCallingIdentity(() -> {
+            try {
+                ActivityTaskManager.getService().moveRootTaskToDisplay(taskId, mVirtualDisplayId);
+            } catch (RemoteException e) {
+                throw e.rethrowFromSystemServer();
+            }
+        });
+        mKeepSessionWhileEmpty = false;
+        requestUnblock();
+        return true;
     }
 
     @Override
@@ -707,13 +785,24 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
     public void swipe(
             @IntRange(from = 0) int fromX, @IntRange(from = 0) int fromY,
             @IntRange(from = 0) int toX, @IntRange(from = 0) int  toY) throws RemoteException {
+        swipeWithDuration(fromX, fromY, toX, toY, SWIPE_STEPS * TOUCH_EVENT_DELAY_MS);
+    }
+
+    @Override
+    public void swipeWithDuration(
+            @IntRange(from = 0) int fromX, @IntRange(from = 0) int fromY,
+            @IntRange(from = 0) int toX, @IntRange(from = 0) int toY,
+            long durationMs) throws RemoteException {
         if (shouldDisallowInteractions("swipe")) {
             return;
         }
         cancelOngoingInteractions();
+        final long clampedMs = Math.max(MIN_SWIPE_DURATION_MS,
+                Math.min(MAX_SWIPE_DURATION_MS, durationMs));
+        final long stepDelayMs = Math.max(10L, clampedMs / SWIPE_STEPS);
         mVirtualTouchscreen.sendTouchEvent(
                 createTouchEvent(fromX, fromY, VirtualTouchEvent.ACTION_DOWN));
-        performSwipeStep(fromX, fromY, toX, toY, /* step= */ 0, SWIPE_STEPS);
+        performSwipeStep(fromX, fromY, toX, toY, /* step= */ 0, SWIPE_STEPS, stepDelayMs);
         mStatsController.onSwipe();
     }
 
@@ -730,7 +819,7 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
                 (int) Math.ceil(
                         (double) mViewConfiguration.getLongPressTimeoutMillis() *
                                 LONG_PRESS_TIMEOUT_MULTIPLIER / TOUCH_EVENT_DELAY_MS);
-        performSwipeStep(x, y, x, y, /* step= */ 0, longPressStepCount);
+        performSwipeStep(x, y, x, y, /* step= */ 0, longPressStepCount, TOUCH_EVENT_DELAY_MS);
         mStatsController.onLongPress();
     }
 
@@ -751,6 +840,39 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
             return;
         }
         mStatsController.onPerformAction(actionCode);
+    }
+
+    @Override
+    public void sendKeyEvent(int keyCode) throws RemoteException {
+        if (shouldDisallowInteractions("sendKeyEvent")) {
+            return;
+        }
+        cancelOngoingInteractions();
+        if (VirtualDpad.isKeyCodeSupported(keyCode)) {
+            mVirtualDpad.sendKeyEvent(createKeyEvent(keyCode, VirtualKeyEvent.ACTION_DOWN));
+            mVirtualDpad.sendKeyEvent(createKeyEvent(keyCode, VirtualKeyEvent.ACTION_UP));
+        } else {
+            final VirtualKeyboard keyboard = getOrCreateVirtualKeyboard();
+            keyboard.sendKeyEvent(createKeyEvent(keyCode, VirtualKeyEvent.ACTION_DOWN));
+            keyboard.sendKeyEvent(createKeyEvent(keyCode, VirtualKeyEvent.ACTION_UP));
+        }
+    }
+
+    private VirtualKeyboard getOrCreateVirtualKeyboard() {
+        synchronized (mVirtualKeyboardLock) {
+            if (mVirtualKeyboard == null) {
+                final VirtualKeyboardConfig config =
+                        new VirtualKeyboardConfig.Builder()
+                                .setAssociatedDisplayId(mVirtualDisplayId)
+                                .setInputDeviceName(mInputDeviceNamePrefix + "-kbd")
+                                .setVendorId(VENDOR_ID)
+                                .setProductId(PRODUCT_ID_KEYBOARD)
+                                .build();
+                mVirtualKeyboard = Binder.withCleanCallingIdentity(
+                        () -> mVirtualDevice.createVirtualKeyboard(config));
+            }
+            return mVirtualKeyboard;
+        }
     }
 
     @Override
@@ -948,8 +1070,15 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
     @SuppressLint("WrongConstant")
     @Override
     public void insertText(@NonNull String text, boolean replaceExisting, boolean commit) {
+        insertTextWithResult(text, replaceExisting, commit);
+    }
+
+    @SuppressLint("WrongConstant")
+    @Override
+    public boolean insertTextWithResult(
+            @NonNull String text, boolean replaceExisting, boolean commit) {
         if (shouldDisallowInteractions("insertText")) {
-            return;
+            return false;
         }
         cancelOngoingInteractions();
 
@@ -957,12 +1086,12 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
                 mVirtualDisplayId);
         if (data == null) {
             Slog.e(TAG, "Unable to insert text: No input connection data found!");
-            return;
+            return false;
         }
         final IRemoteComputerControlInputConnection ic = data.inputConnection();
         if (ic == null) {
             Slog.e(TAG, "Unable to insert text: No input connection found!");
-            return;
+            return false;
         }
         // TODO(b/422134565): Implement client invoker logic to pass the correct session id when
         //  "client text view" invalidates input while view remains focused.
@@ -1004,9 +1133,10 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
             }
         } catch (RemoteException e) {
             Slog.e(TAG, "Unable to insert text through InputConnection", e);
-            return;
+            return false;
         }
         mStatsController.onInsertText();
+        return true;
     }
 
     @Override
@@ -1187,7 +1317,8 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
         }
     }
 
-    private void performSwipeStep(int fromX, int fromY, int toX, int toY, int step, int stepCount) {
+    private void performSwipeStep(int fromX, int fromY, int toX, int toY, int step, int stepCount,
+            long stepDelayMs) {
         final double fraction = ((double) step) / stepCount;
         // This makes the movement distance smaller towards the end.
         final double easedFraction = Math.sin(fraction * Math.PI / 2);
@@ -1206,8 +1337,8 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
         }
 
         mSwipeFuture = mScheduler.schedule(
-                () -> performSwipeStep(fromX, fromY, toX, toY, nextStep, stepCount),
-                TOUCH_EVENT_DELAY_MS, TimeUnit.MILLISECONDS);
+                () -> performSwipeStep(fromX, fromY, toX, toY, nextStep, stepCount, stepDelayMs),
+                stepDelayMs, TimeUnit.MILLISECONDS);
     }
 
     private boolean performDefaultEditorAction(@Nullable EditorInfo editorInfo,
@@ -1262,9 +1393,15 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
 
     private boolean isActivityLaunchAllowed(@NonNull ComponentName componentName,
             @UserIdInt int userId) {
-        synchronized (mAllowlistedPackages) {
-            if (!mAllowlistedPackages.contains(componentName.getPackageName())) {
+        if (mAllowAllTargetPackages) {
+            if (Objects.equals(mPermissionControllerPackage, componentName.getPackageName())) {
                 return false;
+            }
+        } else {
+            synchronized (mAllowlistedPackages) {
+                if (!mAllowlistedPackages.contains(componentName.getPackageName())) {
+                    return false;
+                }
             }
         }
 
@@ -1421,13 +1558,17 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
         public void onTopActivityChanged(int displayId, @NonNull ComponentName topActivity,
                 @UserIdInt int userId) {
             Slog.v(TAG, "Top activity changed to " + topActivity + " for user " + userId);
+            mKeepSessionWhileEmpty = false;
             cancelDisplayEmptyScheduledAction();
 
             // If this new activity belongs to a package the session is authorized to control,
             // we should trust it, even if it's a secondary task (like a new Chrome window).
             synchronized (mAllowedTaskIds) {
-                boolean isPackageAllowed = mRequest.params().getTargetPackageNames()
-                        .contains(topActivity.getPackageName());
+                boolean isPackageAllowed = mAllowAllTargetPackages
+                        ? !Objects.equals(mPermissionControllerPackage,
+                                topActivity.getPackageName())
+                        : mRequest.params().getTargetPackageNames()
+                                .contains(topActivity.getPackageName());
                 int taskId = isPackageAllowed ? getTopTaskId(mVirtualDisplayId) : -1;
                 if (taskId != -1) {
                     mAllowedTaskIds.add(taskId);
@@ -1454,11 +1595,13 @@ final class ComputerControlSessionImpl extends IComputerControlSession.Stub
                 config.mSecureWindowPackage = null;
             });
             cancelDisplayEmptyScheduledAction();
-            // Close the session if the display remains empty after the timeout.
-            mDisplayEmptyScheduledAction = mScheduler.schedule(
-                    () -> close(CLOSE_REASON_SESSION_EMPTY),
-                    CLOSE_ON_DISPLAY_EMPTY_TIMEOUT_MS,
-                    TimeUnit.MILLISECONDS);
+            if (!mKeepSessionWhileEmpty) {
+                // Close the session if the display remains empty after the timeout.
+                mDisplayEmptyScheduledAction = mScheduler.schedule(
+                        () -> close(CLOSE_REASON_SESSION_EMPTY),
+                        CLOSE_ON_DISPLAY_EMPTY_TIMEOUT_MS,
+                        TimeUnit.MILLISECONDS);
+            }
             synchronized (mAllowedTaskIds) {
                 mAllowedTaskIds.clear();
                 mIsTopActivityScreenshotAllowed = null;
