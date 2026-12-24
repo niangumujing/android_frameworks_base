@@ -360,6 +360,10 @@ public final class ComputerControlSession implements AutoCloseable {
         display.getDisplayInfo(displayInfo);
         mDisplaySize = new Size(displayInfo.logicalWidth, displayInfo.logicalHeight);
 
+        // Initialize the accessibility proxy before session initialization so an early
+        // asynchronous onActive() callback never observes a null mAccessibilityProxy.
+        mAccessibilityProxy = new ComputerControlAccessibilityProxy(displayId, mHandler);
+
         // ImageReader requires maxImages to be at least 2 for acquireLatestImage() to work.
         mImageReader = ImageReader.newInstance(displayInfo.logicalWidth,
                 displayInfo.logicalHeight,
@@ -370,8 +374,6 @@ public final class ComputerControlSession implements AutoCloseable {
         } catch (RemoteException e) {
             e.rethrowFromSystemServer();
         }
-
-        mAccessibilityProxy = new ComputerControlAccessibilityProxy(displayId, mHandler);
     }
 
     /**
