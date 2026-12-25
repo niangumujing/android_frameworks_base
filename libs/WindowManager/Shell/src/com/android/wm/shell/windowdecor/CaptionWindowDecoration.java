@@ -349,11 +349,15 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
         final SurfaceControl oldDecorationSurface = mDecorationContainerSurface;
         final WindowContainerTransaction wct = new WindowContainerTransaction();
 
+        // Do not paint mTaskSurface solid black via mShouldSetBackground here: CaptionWindowDecoration
+        // runs with DefaultTransitionHandler where TRANSIT_OPEN does not crop the task container on
+        // the start transaction, causing an uncropped black color layer to flash fullscreen behind
+        // the floating window.
         updateRelayoutParams(mRelayoutParams, mContext, taskInfo, applyStartTransactionOnDraw,
                 shouldSetTaskVisibilityPositionAndCrop, mIsStatusBarVisible,
                 mIsKeyguardVisibleAndOccluded,
                 mDisplayController.getInsetsState(taskInfo.displayId), hasGlobalFocus,
-                globalExclusionRegion, mDesktopConfig.shouldSetBackground(taskInfo),
+                globalExclusionRegion, false /* shouldSetBackground */,
                 inSyncWithTransition);
 
         relayout(mRelayoutParams, startT, finishT, wct, oldRootView, getLeash(), mResult);

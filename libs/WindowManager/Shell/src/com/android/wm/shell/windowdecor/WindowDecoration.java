@@ -722,6 +722,11 @@ public abstract class WindowDecoration<T extends View & TaskFocusStateConsumer>
             finishT.setShadowRadius(mTaskSurface, outResult.mShadowRadius);
         }
         if (outResult.mCornerRadius != INVALID_CORNER_RADIUS) {
+            if (outResult.mCornerRadius > 0 && mTaskInfo.isFreeform()
+                    && outResult.mWidth > 0 && outResult.mHeight > 0) {
+                startT.setWindowCrop(mTaskSurface, outResult.mWidth, outResult.mHeight);
+                finishT.setWindowCrop(mTaskSurface, outResult.mWidth, outResult.mHeight);
+            }
             startT.setCornerRadius(mTaskSurface, outResult.mCornerRadius);
             finishT.setCornerRadius(mTaskSurface, outResult.mCornerRadius);
         }
