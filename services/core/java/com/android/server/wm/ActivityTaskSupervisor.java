@@ -2991,8 +2991,29 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
                             attachedTask.getTaskInfo(),
                             attachedTask.mCallingPackage,
                             activityOptions);
+            ActionChain recentsChain = null;
+            boolean newRecentsTransition = false;
             mService.deferWindowLayout();
             try {
+                if (!shouldIntercept
+                        && attachedTask != null
+                        && attachedTask.isAttached()
+                        && attachedTask.getRootActivity() != null
+                        && !mService.mAmInternal.shouldConfirmCredentials(attachedTask.mUserId)
+                        && attachedTask.mTransitionController.isShellTransitionsEnabled()
+                        && activityOptions != null
+                        && activityOptions.getLaunchWindowingMode() != WINDOWING_MODE_UNDEFINED
+                        && activityOptions.getLaunchWindowingMode()
+                                != attachedTask.getWindowingMode()) {
+                    recentsChain = mService.mChainTracker.startTransit("startFromRecents");
+                    if (!recentsChain.isCollecting()) {
+                        recentsChain.attachTransition(
+                                attachedTask.mTransitionController
+                                        .createTransition(TRANSIT_TO_FRONT));
+                        newRecentsTransition = true;
+                    }
+                    recentsChain.collect(attachedTask);
+                }
                 if (shouldIntercept) {
                     // anyTaskForId with activityOptions might move the task to a different display.
                     // If we already know we'll intercept, prevent the task move / restore here.
@@ -3041,6 +3062,13 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
                     try {
                         mService.moveTaskToFrontLocked(null /* appThread */,
                                 null /* callingPackage */, task.mTaskId, 0, options);
+                        if (newRecentsTransition) {
+                            task.mTransitionController.requestStartTransition(
+                                    recentsChain.getTransition(), task,
+                                    activityOptions.getRemoteTransition(),
+                                    null /* displayChange */);
+                            newRecentsTransition = false;
+                        }
                         // Apply options to prevent pendingOptions be taken when scheduling
                         // activity lifecycle transaction to make sure the override pending app
                         // transition will be applied immediately.
@@ -3082,6 +3110,13 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
                 // The task is empty or needs to show the confirmation for credential.
                 shouldStartActivity = true;
             } finally {
+                if (newRecentsTransition && recentsChain != null
+                        && recentsChain.getTransition() != null) {
+                    recentsChain.getTransition().abort();
+                }
+                if (recentsChain != null) {
+                    mService.mChainTracker.endPartial();
+                }
                 if (!shouldStartActivity) {
                     mService.continueWindowLayout();
                 }

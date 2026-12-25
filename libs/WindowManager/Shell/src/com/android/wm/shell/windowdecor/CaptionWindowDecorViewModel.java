@@ -214,6 +214,17 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
         if (decoration == null) return;
 
         if (!shouldShowWindowDecor(taskInfo)) {
+            if (taskInfo.getWindowingMode() == WINDOWING_MODE_FULLSCREEN) {
+                final SurfaceControl taskSurface = decoration.getTaskSurface();
+                if (taskSurface != null && taskSurface.isValid()) {
+                    final SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+                    t.setCornerRadius(taskSurface, 0f)
+                            .setShadowRadius(taskSurface, 0f)
+                            .setWindowCrop(taskSurface, null)
+                            .setPosition(taskSurface, 0, 0)
+                            .apply();
+                }
+            }
             destroyWindowDecoration(taskInfo);
             return;
         }
@@ -249,6 +260,13 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
         if (!shouldShowWindowDecor(taskInfo)) {
             if (decoration != null) {
                 destroyWindowDecoration(taskInfo);
+                if (taskInfo.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
+                        && taskSurface != null && taskSurface.isValid()) {
+                    finishT.setCornerRadius(taskSurface, 0f)
+                            .setShadowRadius(taskSurface, 0f)
+                            .setWindowCrop(taskSurface, null)
+                            .setPosition(taskSurface, 0, 0);
+                }
             }
             return;
         }
