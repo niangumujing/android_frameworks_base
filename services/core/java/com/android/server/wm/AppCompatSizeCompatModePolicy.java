@@ -17,12 +17,15 @@
 package com.android.server.wm;
 
 import static android.app.WindowConfiguration.ROTATION_UNDEFINED;
+import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
 import static android.content.pm.ActivityInfo.SIZE_CHANGES_SUPPORTED_METADATA;
 import static android.content.pm.ActivityInfo.SIZE_CHANGES_SUPPORTED_OVERRIDE;
 import static android.content.pm.ActivityInfo.SIZE_CHANGES_UNSUPPORTED_METADATA;
 import static android.content.pm.ActivityInfo.SIZE_CHANGES_UNSUPPORTED_OVERRIDE;
 import static android.content.res.Configuration.ORIENTATION_UNDEFINED;
 import static android.internal.perfetto.protos.Windowmanagerservice.ActivityRecordProto.IN_SIZE_COMPAT_MODE;
+import static android.view.Surface.ROTATION_0;
+import static android.view.Surface.ROTATION_90;
 
 import static com.android.server.wm.AppCompatSandboxingPolicy.ConfigOverrideHint;
 import static com.android.server.wm.AppCompatUtils.isDesktopFirst;
@@ -33,6 +36,7 @@ import android.annotation.Nullable;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Rect;
+import android.util.DisplayMetrics;
 import android.util.proto.ProtoOutputStream;
 import android.view.Display;
 
@@ -52,6 +56,10 @@ class AppCompatSizeCompatModePolicy {
     // Whether this activity is in size compatibility mode because its bounds don't fit in parent
     // naturally.
     private boolean mInSizeCompatModeForBounds = false;
+
+    // Whether this activity is currently rendering at full-screen dimensions and proportionally
+    // scaled into a freeform task viewport.
+    private boolean mInFreeformScaledMode = false;
     /**
      * The scale to fit at least one side of the activity to its parent. If the activity uses
      * 1920x1080, and the actually size on the screen is 960x540, then the scale is 0.5.
@@ -79,6 +87,31 @@ class AppCompatSizeCompatModePolicy {
 
     boolean isInSizeCompatModeForBounds() {
         return mInSizeCompatModeForBounds;
+    }
+
+    boolean isInFreeformScaledMode() {
+        return mInFreeformScaledMode;
+    }
+
+    void clearFreeformScaledModeIfNeeded() {
+        if (!mInFreeformScaledMode) {
+            return;
+        }
+        mInFreeformScaledMode = false;
+        if (getAppCompatDisplayInsets() == null) {
+            final float lastScale = mSizeCompatScale;
+            mSizeCompatScale = 1f;
+            mSizeCompatBounds = null;
+            mInSizeCompatModeForBounds = false;
+            if (mSizeCompatScale != lastScale) {
+                mActivityRecord.forAllWindows(WindowState::updateGlobalScale,
+                        false /* traverseTopToBottom */);
+                if (mActivityRecord.mDisplayContent != null) {
+                    mActivityRecord.mDisplayContent.getInputMonitor()
+                            .setUpdateInputWindowsNeededLw();
+                }
+            }
+        }
     }
 
     void setInSizeCompatModeForBounds(boolean inSizeCompatModeForBounds) {
@@ -162,6 +195,7 @@ class AppCompatSizeCompatModePolicy {
     }
 
     void clearSizeCompatModeAttributes() {
+        mInFreeformScaledMode = false;
         mInSizeCompatModeForBounds = false;
         final float lastSizeCompatScale = mSizeCompatScale;
         mSizeCompatScale = 1f;
@@ -206,9 +240,9 @@ class AppCompatSizeCompatModePolicy {
     }
 
     void dump(@NonNull PrintWriter pw, @NonNull String prefix) {
-        if (mSizeCompatScale != 1f || hasSizeCompatBounds()) {
+        if (mSizeCompatScale != 1f || hasSizeCompatBounds() || mInFreeformScaledMode) {
             pw.println(prefix + "mSizeCompatScale=" + mSizeCompatScale + " mSizeCompatBounds="
-                    + mSizeCompatBounds);
+                    + mSizeCompatBounds + " mInFreeformScaledMode=" + mInFreeformScaledMode);
         }
         if (shouldCreateAppCompatDisplayInsets()) {
             pw.println(prefix + "shouldCreateAppCompatDisplayInsets=true");
@@ -217,6 +251,107 @@ class AppCompatSizeCompatModePolicy {
 
     void dumpDebug(@NonNull ProtoOutputStream proto) {
         proto.write(IN_SIZE_COMPAT_MODE, inSizeCompatMode());
+    }
+
+    /**
+     * Resolves a full-screen layout configuration for a freeform activity and proportionally scales
+     * its surface, frames, insets, and touch coordinates to fit below the freeform caption bar.
+     */
+    void resolveFreeformScaledConfiguration(@NonNull Configuration newParentConfiguration) {
+        final DisplayContent displayContent = mActivityRecord.mDisplayContent;
+        final Task task = mActivityRecord.getTask();
+        if (displayContent == null || task == null) {
+            return;
+        }
+        mInFreeformScaledMode = true;
+
+        final Configuration resolvedConfig = mActivityRecord.getResolvedOverrideConfiguration();
+        final Rect parentBounds = newParentConfiguration.windowConfiguration.getBounds();
+        final int captionHeight = task.getFreeformCaptionHeight(
+                parentBounds, newParentConfiguration);
+        final int viewportLeft = parentBounds.left;
+        final int viewportTop = parentBounds.top + captionHeight;
+        final int viewportW = Math.max(1, parentBounds.width());
+        final int viewportH = Math.max(1, parentBounds.height() - captionHeight);
+
+        final int displayShort = Math.min(
+                displayContent.mBaseDisplayWidth, displayContent.mBaseDisplayHeight);
+        final int displayLong = Math.max(
+                displayContent.mBaseDisplayWidth, displayContent.mBaseDisplayHeight);
+        final int requestedOrientation = mActivityRecord.getRequestedConfigurationOrientation();
+        final boolean isLandscape;
+        if (requestedOrientation == Configuration.ORIENTATION_LANDSCAPE) {
+            isLandscape = true;
+        } else if (requestedOrientation == Configuration.ORIENTATION_PORTRAIT) {
+            isLandscape = false;
+        } else {
+            isLandscape = viewportW > viewportH;
+        }
+        final int appW = isLandscape ? displayLong : displayShort;
+        final int appH = isLandscape ? displayShort : displayLong;
+
+        final float newScale = Math.min(1f,
+                Math.min((float) viewportW / appW, (float) viewportH / appH));
+        final int scaledW = Math.max(1, Math.min(viewportW, Math.round(appW * newScale)));
+        final int scaledH = Math.max(1, Math.min(viewportH, Math.round(appH * newScale)));
+        final int screenLeft = viewportLeft + (viewportW - scaledW) / 2;
+        final int screenTop = viewportTop + (viewportH - scaledH) / 2;
+
+        if (mSizeCompatBounds == null) {
+            mSizeCompatBounds = new Rect();
+        }
+        mSizeCompatBounds.set(screenLeft, screenTop, screenLeft + scaledW, screenTop + scaledH);
+
+        final float lastScale = mSizeCompatScale;
+        mSizeCompatScale = newScale;
+        mInSizeCompatModeForBounds = false;
+        if (mSizeCompatScale != lastScale) {
+            mActivityRecord.forAllWindows(WindowState::updateGlobalScale,
+                    false /* traverseTopToBottom */);
+            displayContent.getInputMonitor().setUpdateInputWindowsNeededLw();
+        }
+
+        final Rect resolvedBounds = resolvedConfig.windowConfiguration.getBounds();
+        resolvedBounds.set(0, 0, appW, appH);
+        resolvedConfig.windowConfiguration.setAppBounds(0, 0, appW, appH);
+        resolvedConfig.orientation = isLandscape
+                ? Configuration.ORIENTATION_LANDSCAPE
+                : Configuration.ORIENTATION_PORTRAIT;
+
+        final int densityDpi = newParentConfiguration.densityDpi != Configuration.DENSITY_DPI_UNDEFINED
+                ? newParentConfiguration.densityDpi
+                : displayContent.getConfiguration().densityDpi;
+        final float density = densityDpi * DisplayMetrics.DENSITY_DEFAULT_SCALE;
+        final boolean nativePortrait =
+                displayContent.mBaseDisplayWidth <= displayContent.mBaseDisplayHeight;
+        final int targetRotation = (isLandscape == nativePortrait) ? ROTATION_90 : ROTATION_0;
+        final DisplayPolicy.DecorInsets.Info decorInfo =
+                displayContent.getDisplayPolicy().getDecorInsetsInfo(targetRotation, appW, appH);
+        final int configW = decorInfo.mOverrideConfigFrame.isEmpty()
+                ? appW : decorInfo.mOverrideConfigFrame.width();
+        final int configH = decorInfo.mOverrideConfigFrame.isEmpty()
+                ? appH : decorInfo.mOverrideConfigFrame.height();
+        final int screenWidthDp = Math.max(1, (int) (configW / density + 0.5f));
+        final int screenHeightDp = Math.max(1, (int) (configH / density + 0.5f));
+        final int displaySmallestSwDp = displayContent.getConfiguration().smallestScreenWidthDp;
+        resolvedConfig.densityDpi = densityDpi;
+        resolvedConfig.screenWidthDp = screenWidthDp;
+        resolvedConfig.screenHeightDp = screenHeightDp;
+        resolvedConfig.smallestScreenWidthDp =
+                displaySmallestSwDp != Configuration.SMALLEST_SCREEN_WIDTH_DP_UNDEFINED
+                        ? displaySmallestSwDp
+                        : Math.min(screenWidthDp, screenHeightDp);
+        resolvedConfig.screenLayout = ActivityRecord.computeScreenLayout(
+                displayContent.getConfiguration().screenLayout, screenWidthDp, screenHeightDp);
+
+        if (newScale != 1f) {
+            final int appLeft = Math.round(screenLeft / newScale);
+            final int appTop = Math.round(screenTop / newScale);
+            AppCompatUtils.offsetBounds(resolvedConfig, appLeft, appTop);
+        } else {
+            AppCompatUtils.offsetBounds(resolvedConfig, screenLeft, screenTop);
+        }
+        resolvedConfig.windowConfiguration.setMaxBounds(resolvedBounds);
     }
 
     /**
@@ -372,7 +507,7 @@ class AppCompatSizeCompatModePolicy {
 
     // TODO(b/36505427): Consider moving this method and similar ones to ConfigurationContainer.
     void updateAppCompatDisplayInsets() {
-        if (getAppCompatDisplayInsets() != null
+        if (mInFreeformScaledMode || getAppCompatDisplayInsets() != null
                 || !mActivityRecord.shouldCreateAppCompatDisplayInsets()) {
             // The override configuration is set only once in size compatibility mode.
             return;
@@ -424,6 +559,9 @@ class AppCompatSizeCompatModePolicy {
      *         density than its parent or its bounds don't fit in parent naturally.
      */
     boolean inSizeCompatMode() {
+        if (mInFreeformScaledMode) {
+            return false;
+        }
         if (isInSizeCompatModeForBounds()) {
             return true;
         }

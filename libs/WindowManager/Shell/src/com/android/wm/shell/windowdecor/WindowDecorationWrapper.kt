@@ -720,6 +720,51 @@ private constructor(
             else -> false
         }
 
+    fun isDotHandleEnabled(): Boolean =
+        captionWindowDecoration?.isDotHandleEnabled() ?: false
+
+    fun isHandleMenuOpen(): Boolean =
+        captionWindowDecoration?.isHandleMenuOpen() ?: false
+
+    fun toggleHandleMenu() {
+        captionWindowDecoration?.toggleHandleMenu()
+    }
+
+    fun closeHandleMenu() {
+        captionWindowDecoration?.closeHandleMenu()
+    }
+
+    fun shouldPreserveAspectRatioOnResize(): Boolean =
+        when {
+            captionWindowDecoration != null ->
+                requireCaptionWindowDecor().shouldPreserveAspectRatioOnResize()
+            desktopWindowDecor != null ->
+                requireDesktopWindowDecor().shouldPreserveAspectRatioOnResize()
+            else -> false
+        }
+
+    fun getResizeCaptionHeight(): Int =
+        when {
+            captionWindowDecoration != null -> requireCaptionWindowDecor().getResizeCaptionHeight()
+            desktopWindowDecor != null -> requireDesktopWindowDecor().getResizeCaptionHeight()
+            else -> 0
+        }
+
+    fun getProportionalMinWidth(): Float =
+        when {
+            captionWindowDecoration != null -> requireCaptionWindowDecor().getProportionalMinWidth()
+            desktopWindowDecor != null -> requireDesktopWindowDecor().getProportionalMinWidth()
+            else -> 0f
+        }
+
+    fun getProportionalMinHeight(): Float =
+        when {
+            captionWindowDecoration != null ->
+                requireCaptionWindowDecor().getProportionalMinHeight()
+            desktopWindowDecor != null -> requireDesktopWindowDecor().getProportionalMinHeight()
+            else -> 0f
+        }
+
     /** Factory for [WindowDecorationWrapper]. */
     class Factory {
 

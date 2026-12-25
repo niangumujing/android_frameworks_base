@@ -4860,6 +4860,14 @@
     -->
     <integer name="config_respectsActivityMinWidthHeightMultiWindow">-1</integer>
 
+    <!-- Whether apps in freeform windows render at full-screen layout dimensions and are
+         proportionally scaled down to fit the freeform window below the caption bar. -->
+    <bool name="config_freeformProportionalScaling">false</bool>
+
+    <!-- Expected caption bar height for proportionally scaled freeform tasks before the
+         shell decor insets arrive. Must match freeform_decor_caption_height in WM Shell. -->
+    <dimen name="config_freeformCaptionHeight">42dp</dimen>
+
     <!-- This value is only used when the device checks activity min height to determine if it
          can be shown in multi windowing modes.
          If the activity min height is greater than this percentage of the display height in

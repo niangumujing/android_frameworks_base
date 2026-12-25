@@ -23,6 +23,13 @@
          TODO(b/238217847): This config is temporary until we refactor the base WMComponent. -->
     <bool name="config_registerShellTaskOrganizerOnInit">true</bool>
 
+    <!-- Keep the window's aspect ratio when the user resizes a freeform task. -->
+    <bool name="config_freeformResizePreserveAspectRatio">false</bool>
+
+    <!-- Use a centered 3-dot floating handle overlaying the top of freeform apps instead of
+         a full-width caption bar. -->
+    <bool name="config_freeformUseDotHandle">false</bool>
+
     <!-- Animation duration for PIP when entering. -->
     <integer name="config_pipEnterAnimationDuration">425</integer>
 

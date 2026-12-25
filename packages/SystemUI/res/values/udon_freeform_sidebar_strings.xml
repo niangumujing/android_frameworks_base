@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Udon OS
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="udon_freeform_panel_title">Floating apps</string>
+    <string name="udon_freeform_panel_all_apps_title">All apps</string>
+    <string name="udon_freeform_panel_hint">Long press to pin</string>
+    <string name="udon_freeform_panel_float_current">Float current</string>
+    <string name="udon_freeform_panel_show_all">All apps</string>
+    <string name="udon_freeform_panel_show_recent">Recent &amp; pinned</string>
+    <string name="udon_freeform_panel_pinned">Pinned %1$s</string>
+    <string name="udon_freeform_panel_unpinned">Unpinned %1$s</string>
+    <string name="udon_freeform_panel_empty">No floating apps available</string>
+    <string name="udon_freeform_panel_launch_failed">Unable to open in floating window</string>
+</resources>

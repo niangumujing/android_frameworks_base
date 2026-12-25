@@ -17,8 +17,10 @@
 package com.android.wm.shell.shared;
 
 import android.annotation.NonNull;
+import android.view.WindowManager;
 import android.window.RemoteTransition;
 import android.window.TransitionFilter;
+import android.window.WindowContainerTransaction;
 
 import com.android.wm.shell.shared.annotations.ExternalThread;
 
@@ -55,4 +57,10 @@ public interface ShellTransitions {
      * Unsets listener that will receive callbacks about transitions involving focus switch.
      */
     default void unsetFocusTransitionListener(@NonNull FocusTransitionListener listener) {}
+
+    /**
+     * Starts a Shell transition with the provided transaction on the Shell main executor.
+     */
+    default void startTransition(@WindowManager.TransitionType int type,
+            @NonNull WindowContainerTransaction wct) {}
 }

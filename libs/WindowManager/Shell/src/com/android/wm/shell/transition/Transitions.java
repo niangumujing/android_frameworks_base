@@ -2094,6 +2094,14 @@ public class Transitions implements RemoteCallable<Transitions>,
                     mFocusTransitionObserver.unsetLocalFocusTransitionListener(listener));
 
         }
+
+        @Override
+        public void startTransition(@WindowManager.TransitionType int type,
+                @NonNull WindowContainerTransaction wct) {
+            mMainExecutor.execute(() -> {
+                Transitions.this.startTransition(type, wct, null /* handler */);
+            });
+        }
     }
 
     /**

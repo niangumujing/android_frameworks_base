@@ -1703,8 +1703,14 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
         }
 
         final InsetsState mergedInsetsState = new InsetsState(globalInsetsState);
+        final boolean excludeCaptionBar =
+                mActivityRecord != null && mActivityRecord.isInFreeformScaledMode();
         for (int i = 0; i < mMergedLocalInsetsSources.size(); i++) {
-            mergedInsetsState.addSource(mMergedLocalInsetsSources.valueAt(i));
+            final InsetsSource source = mMergedLocalInsetsSources.valueAt(i);
+            if (excludeCaptionBar && source.getType() == WindowInsets.Type.captionBar()) {
+                continue;
+            }
+            mergedInsetsState.addSource(source);
         }
         return mergedInsetsState;
     }

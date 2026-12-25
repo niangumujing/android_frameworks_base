@@ -26,8 +26,11 @@ import android.graphics.PointF;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.IBinder;
+import android.view.InsetsSource;
+import android.view.InsetsState;
 import android.view.Surface;
 import android.view.SurfaceControl;
+import android.view.WindowInsets;
 import android.window.TransitionInfo;
 import android.window.TransitionRequestInfo;
 import android.window.WindowContainerTransaction;
@@ -126,10 +129,20 @@ class FluidResizeTaskPositioner implements TaskPositioner, Transitions.Transitio
         mRepositionTaskBounds.set(mTaskBoundsAtDragStart);
         int rotation = mWindowDecoration
                 .getTaskInfo().configuration.windowConfiguration.getDisplayRotation();
-        if (mStableBounds.isEmpty() || mRotation != rotation) {
-            mRotation = rotation;
-            mDisplayController.getDisplayLayout(mWindowDecoration.getDisplay().getDisplayId())
-                    .getStableBounds(mStableBounds);
+        mRotation = rotation;
+        final int targetDisplayId = mWindowDecoration.getDisplay().getDisplayId();
+        mDisplayController.getDisplayLayout(targetDisplayId).getStableBounds(mStableBounds);
+        final InsetsState insetsState = mDisplayController.getInsetsState(targetDisplayId);
+        if (insetsState != null) {
+            for (int i = insetsState.sourceSize() - 1; i >= 0; i--) {
+                final InsetsSource source = insetsState.sourceAt(i);
+                if (source.getType() == WindowInsets.Type.statusBars() && source.isVisible()) {
+                    final Rect frame = source.getFrame();
+                    if (!frame.isEmpty() && frame.top == 0 && frame.bottom > mStableBounds.top) {
+                        mStableBounds.top = frame.bottom;
+                    }
+                }
+            }
         }
         return new Rect(mRepositionTaskBounds);
     }

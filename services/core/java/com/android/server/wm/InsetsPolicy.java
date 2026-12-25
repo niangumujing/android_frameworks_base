@@ -676,6 +676,14 @@ class InsetsPolicy {
             // and we will dispatch the real visibility of status bar to the client.
             return mHidingPermanentControlTarget;
         }
+        if (mDisplayContent.mWmService.mFreeformProportionalScaling
+                && focusedWin != null && focusedWin.inFreeformWindowingMode()
+                && mPolicy.getTopFullscreenOpaqueWindow() != null
+                && (notificationShade == null || !notificationShade.canReceiveKeys())) {
+            // Freeform floating windows do not control display system bar visibility; keep the
+            // underlying fullscreen app's bar state (e.g. stay immersive over fullscreen games).
+            return mPolicy.getTopFullscreenOpaqueWindow();
+        }
         if (!canBeTopFullscreenOpaqueWindow(focusedWin)
                 && mPolicy.topAppHidesSystemBar(Type.statusBars())
                 && (notificationShade == null || !notificationShade.canReceiveKeys())) {
@@ -748,6 +756,12 @@ class InsetsPolicy {
             return mHidingPermanentControlTarget;
         }
         final WindowState notificationShade = mPolicy.getNotificationShade();
+        if (mDisplayContent.mWmService.mFreeformProportionalScaling
+                && focusedWin != null && focusedWin.inFreeformWindowingMode()
+                && mPolicy.getTopFullscreenOpaqueWindow() != null
+                && (notificationShade == null || !notificationShade.canReceiveKeys())) {
+            return mPolicy.getTopFullscreenOpaqueWindow();
+        }
         if (!canBeTopFullscreenOpaqueWindow(focusedWin)
                 && mPolicy.topAppHidesSystemBar(Type.navigationBars())
                 && (notificationShade == null || !notificationShade.canReceiveKeys())) {

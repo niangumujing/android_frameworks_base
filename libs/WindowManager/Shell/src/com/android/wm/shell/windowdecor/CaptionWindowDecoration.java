@@ -33,6 +33,7 @@ import android.app.WindowConfiguration;
 import android.app.WindowConfiguration.WindowingMode;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -40,10 +41,15 @@ import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.Region;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.input.InputManager;
 import android.os.Handler;
 import android.util.Size;
 import android.view.Choreographer;
 import android.view.Display;
+import android.view.InputEvent;
+import android.view.InputEventReceiver;
+import android.view.InputMonitor;
+import android.view.InsetsSource;
 import android.view.InsetsState;
 import android.view.MotionEvent;
 import android.view.SurfaceControl;
@@ -52,6 +58,7 @@ import android.view.ViewConfiguration;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowManagerGlobal;
+import android.window.SurfaceSyncGroup;
 import android.window.WindowContainerTransaction;
 
 import com.android.internal.annotations.VisibleForTesting;
@@ -65,6 +72,7 @@ import com.android.wm.shell.shared.annotations.ShellBackgroundThread;
 import com.android.wm.shell.shared.annotations.ShellMainThread;
 import com.android.wm.shell.shared.desktopmode.DesktopConfig;
 import com.android.wm.shell.transition.Transitions;
+import com.android.wm.shell.windowdecor.additionalviewcontainer.AdditionalViewHostViewContainer;
 import com.android.wm.shell.windowdecor.caption.OccludingElement;
 import com.android.wm.shell.windowdecor.common.viewhost.WindowDecorViewHost;
 import com.android.wm.shell.windowdecor.common.viewhost.WindowDecorViewHostSupplier;
@@ -99,6 +107,12 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
     private RelayoutParams mRelayoutParams = new RelayoutParams();
     private final RelayoutResult<WindowDecorLinearLayout> mResult =
             new RelayoutResult<>();
+    private int mLastCaptionColor = Color.TRANSPARENT;
+    private AdditionalViewHostViewContainer mHandleMenu;
+    private int mHandleMenuTaskWidth = -1;
+    private final Rect mHandleMenuBoundsInTask = new Rect();
+    private InputMonitor mMenuInputMonitor;
+    private InputEventReceiver mMenuInputEventReceiver;
 
     CaptionWindowDecoration(
             Context context,
@@ -135,10 +149,46 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
         mDragPositioningCallback = dragPositioningCallback;
     }
 
+    boolean isDotHandleEnabled() {
+        return mContext.getResources().getBoolean(R.bool.config_freeformUseDotHandle);
+    }
+
     @NonNull
     Rect calculateValidDragArea() {
         final Context displayContext = mDisplayController.getDisplayContext(mTaskInfo.displayId);
         if (displayContext == null) return new Rect();
+        final int taskWidth = mTaskInfo.configuration.windowConfiguration.getBounds().width();
+        final DisplayLayout layout = mDisplayController.getDisplayLayout(mTaskInfo.displayId);
+        final int displayWidth = layout.width();
+        final Rect stableBounds = new Rect();
+        layout.getStableBounds(stableBounds);
+        final InsetsState insetsState = mDisplayController.getInsetsState(mTaskInfo.displayId);
+        if (insetsState != null) {
+            for (int i = insetsState.sourceSize() - 1; i >= 0; i--) {
+                final InsetsSource source = insetsState.sourceAt(i);
+                if (source.getType() == WindowInsets.Type.statusBars() && source.isVisible()) {
+                    final Rect frame = source.getFrame();
+                    if (!frame.isEmpty() && frame.top == 0 && frame.bottom > stableBounds.top) {
+                        stableBounds.top = frame.bottom;
+                    }
+                }
+            }
+        }
+        if (isDotHandleEnabled()) {
+            final int handleWidth = loadDimensionPixelSize(mContext.getResources(),
+                    R.dimen.freeform_handle_width);
+            final int handleHeight = loadDimensionPixelSize(mContext.getResources(),
+                    R.dimen.freeform_handle_height);
+            final int halfOverflow = Math.max(0, (taskWidth - handleWidth) / 2);
+            final int minX = -halfOverflow;
+            final int maxX = displayWidth - taskWidth + halfOverflow;
+            return new Rect(
+                    minX,
+                    stableBounds.top,
+                    Math.max(minX, maxX),
+                    stableBounds.bottom - handleHeight);
+        }
+
         final int leftButtonsWidth = loadDimensionPixelSize(mContext.getResources(),
                 R.dimen.caption_left_buttons_width);
 
@@ -153,11 +203,6 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
 
         final int rightButtonsWidth = loadDimensionPixelSize(mContext.getResources(),
                 R.dimen.caption_right_buttons_width);
-        final int taskWidth = mTaskInfo.configuration.windowConfiguration.getBounds().width();
-        final DisplayLayout layout = mDisplayController.getDisplayLayout(mTaskInfo.displayId);
-        final int displayWidth = layout.width();
-        final Rect stableBounds = new Rect();
-        layout.getStableBounds(stableBounds);
         return new Rect(
                 determineMinX(leftButtonsWidth, rightButtonsWidth, requiredEmptySpace,
                         taskWidth),
@@ -215,6 +260,9 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
         relayout(taskInfo, t, t, true /* applyStartTransactionOnDraw */,
                 shouldSetTaskVisibilityPositionAndCrop, hasGlobalFocus, displayExclusionRegion,
                 /* inSyncWithTransition= */ false);
+        if (mResult.mRootView == null) {
+            t.apply();
+        }
     }
 
     @VisibleForTesting
@@ -231,36 +279,53 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
             @NonNull Region globalExclusionRegion,
             boolean shouldSetBackground,
             boolean inSyncWithTransition) {
+        final boolean isFreeform = taskInfo.isFreeform();
+        final boolean useDotHandle = isFreeform
+                && context.getResources().getBoolean(R.bool.config_freeformUseDotHandle);
+
         relayoutParams.reset();
         relayoutParams.mRunningTaskInfo = taskInfo;
-        relayoutParams.mLayoutResId = R.layout.caption_window_decor;
-        relayoutParams.mCaptionHeightCalculator = getCaptionHeightCalculator();
+        if (useDotHandle) {
+            relayoutParams.mLayoutResId = R.layout.freeform_handle_decor;
+            relayoutParams.mCaptionHeightCalculator = (ctx, display) ->
+                    loadDimensionPixelSize(ctx.getResources(), R.dimen.freeform_handle_height);
+            relayoutParams.mCaptionWidthId = R.dimen.freeform_handle_width;
+            relayoutParams.mIsInsetSource = false;
+            relayoutParams.mIsCaptionVisible = true;
+            relayoutParams.mOccludingElementsCalculator = () -> List.of();
+        } else {
+            relayoutParams.mLayoutResId = R.layout.caption_window_decor;
+            relayoutParams.mCaptionHeightCalculator = getCaptionHeightCalculator();
+            relayoutParams.mIsCaptionVisible = isFreeform
+                    || (isStatusBarVisible && !isKeyguardVisibleAndOccluded);
+            if (TaskInfoKt.isTransparentCaptionBarAppearance(taskInfo)) {
+                // If the app is requesting to customize the caption bar, allow input to fall
+                // through to the windows below so that the app can respond to input events on
+                // their custom content.
+                relayoutParams.mInputFeatures |= WindowManager.LayoutParams.INPUT_FEATURE_SPY;
+            }
+            relayoutParams.mOccludingElementsCalculator = () -> List.of(
+                    // First, the left-aligned section (back button).
+                    new OccludingElement(context.getResources()
+                            .getDimensionPixelSize(R.dimen.caption_left_buttons_width),
+                            OccludingElement.Alignment.START),
+                    // Then, the right-aligned section (minimize, maximize and close buttons).
+                    new OccludingElement(context.getResources()
+                            .getDimensionPixelSize(R.dimen.caption_right_buttons_width),
+                            OccludingElement.Alignment.END)
+            );
+        }
         relayoutParams.mShadowRadiusId = hasGlobalFocus
                 ? R.dimen.freeform_decor_shadow_focused_thickness
                 : R.dimen.freeform_decor_shadow_unfocused_thickness;
+        if (isFreeform) {
+            relayoutParams.mCornerRadiusId = R.dimen.freeform_decor_corner_radius;
+        }
         relayoutParams.mApplyStartTransactionOnDraw = applyStartTransactionOnDraw;
         relayoutParams.mSetTaskVisibilityPositionAndCrop = shouldSetTaskVisibilityPositionAndCrop;
-        relayoutParams.mIsCaptionVisible = taskInfo.isFreeform()
-                || (isStatusBarVisible && !isKeyguardVisibleAndOccluded);
         relayoutParams.mDisplayExclusionRegion.set(globalExclusionRegion);
         relayoutParams.mInSyncWithTransition = inSyncWithTransition;
-
-        if (TaskInfoKt.isTransparentCaptionBarAppearance(taskInfo)) {
-            // If the app is requesting to customize the caption bar, allow input to fall
-            // through to the windows below so that the app can respond to input events on
-            // their custom content.
-            relayoutParams.mInputFeatures |= WindowManager.LayoutParams.INPUT_FEATURE_SPY;
-        }
-        relayoutParams.mOccludingElementsCalculator = () -> List.of(
-                // First, the left-aligned section (back button).
-                new OccludingElement(context.getResources()
-                        .getDimensionPixelSize(R.dimen.caption_left_buttons_width),
-                        OccludingElement.Alignment.START),
-                // Then, the right-aligned section (minimize, maximize and close buttons).
-                new OccludingElement(context.getResources()
-                        .getDimensionPixelSize(R.dimen.caption_right_buttons_width),
-                        OccludingElement.Alignment.END)
-        );
+        relayoutParams.mHasGlobalFocus = hasGlobalFocus;
 
         relayoutParams.mCaptionTopPadding = getTopPadding(relayoutParams,
                 taskInfo.getConfiguration().windowConfiguration.getBounds(), displayInsetsState);
@@ -277,6 +342,9 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
             boolean hasGlobalFocus,
             @NonNull Region globalExclusionRegion, boolean inSyncWithTransition) {
 
+        final boolean wasFocused = mHasGlobalFocus;
+        final boolean isFreeform = taskInfo.isFreeform();
+        final boolean useDotHandle = isFreeform && isDotHandleEnabled();
         final WindowDecorLinearLayout oldRootView = mResult.mRootView;
         final SurfaceControl oldDecorationSurface = mDecorationContainerSurface;
         final WindowContainerTransaction wct = new WindowContainerTransaction();
@@ -296,15 +364,31 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
         if (mResult.mRootView == null) {
             // This means something blocks the window decor from showing, e.g. the task is hidden.
             // Nothing is set up in this case including the decoration surface.
+            closeHandleMenu();
             return;
+        }
+        if ((wasFocused && !mHasGlobalFocus) || !isFreeform
+                || (mHandleMenu != null && mHandleMenuTaskWidth != mResult.mWidth)) {
+            closeHandleMenu();
         }
         if (oldRootView != mResult.mRootView) {
             setupRootView();
+            if (!useDotHandle && Color.alpha(mLastCaptionColor) == 0xFF) {
+                setCaptionColor(mLastCaptionColor);
+            }
+        }
+        if (useDotHandle) {
+            final View pill = mResult.mRootView.findViewById(R.id.freeform_handle_pill);
+            if (pill != null) {
+                pill.setAlpha(mHasGlobalFocus ? 1.0f : 0.72f);
+            }
         }
 
         bindData(mResult.mRootView, taskInfo);
 
-        if (!taskInfo.isFreeform()) {
+        final boolean isDragResizeable = isFreeform
+                && (taskInfo.isResizeable || shouldPreserveAspectRatioOnResize());
+        if (!isDragResizeable) {
             // Non-freeform tasks are not drag resizeable and thus the drag resize listener can be
             // closed.
             closeDragResizeListener();
@@ -335,12 +419,17 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
                         final float x = event.getX();
                         final float y = event.getY();
                         final View rootView = mResult.mRootView;
-                        final float left = rootView.getLeft();
-                        final float top = rootView.getTop();
-                        event.offsetLocation(left, top);
+                        if (rootView == null) {
+                            return;
+                        }
+                        final float captionLeft = mResult.mCaptionX;
+                        final float captionTop = mResult.mCaptionY;
+                        event.offsetLocation(-captionLeft, -captionTop);
                         if (isDown) {
-                            mInjectingGestureOfInterest = x >= 0 && y >= 0
-                                    && x < rootView.getWidth() && y < rootView.getHeight();
+                            mInjectingGestureOfInterest = x >= captionLeft
+                                    && y >= captionTop
+                                    && x < captionLeft + rootView.getWidth()
+                                    && y < captionTop + rootView.getHeight();
                         }
                         if (mInjectingGestureOfInterest) {
                             rootView.dispatchTouchEvent(event);
@@ -348,21 +437,26 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
                         if (isUpOrCancel) {
                             mInjectingGestureOfInterest = false;
                         }
-                        event.offsetLocation(-left, -top);
+                        event.offsetLocation(captionLeft, captionTop);
                     });
         }
         final DragResizeInputListener newListener = mDragResizeListener;
         final int touchSlop = ViewConfiguration.get(mResult.mRootView.getContext())
                 .getScaledTouchSlop();
         final Resources res = mResult.mRootView.getResources();
+        final int cornerRadius = mResult.mCornerRadius > 0 ? mResult.mCornerRadius : 0;
         final DragResizeWindowGeometry newGeometry = new DragResizeWindowGeometry(
-                0 /* taskCornerRadius */,
+                cornerRadius,
                 new Size(mResult.mWidth, mResult.mHeight),
                 getResizeEdgeHandleSize(res),
                 getResizeHandleEdgeInset(res), getFineResizeCornerSize(res),
-                getLargeResizeCornerSize(res), DragResizeWindowGeometry.DisabledEdge.NONE);
+                getLargeResizeCornerSize(res),
+                useDotHandle ? DragResizeWindowGeometry.DisabledEdge.TOP
+                        : DragResizeWindowGeometry.DisabledEdge.NONE);
         newListener.addInitializedCallback(() -> {
-            mDragResizeListener.setGeometry(newGeometry, touchSlop);
+            if (mDragResizeListener != null) {
+                mDragResizeListener.setGeometry(newGeometry, touchSlop);
+            }
         });
     }
 
@@ -373,62 +467,238 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
         final View caption = mResult.mRootView.findViewById(R.id.caption);
         caption.setOnTouchListener(mOnCaptionTouchListener);
         final View close = caption.findViewById(R.id.close_window);
-        close.setOnClickListener(mOnCaptionButtonClickListener);
+        if (close != null) {
+            close.setOnClickListener(mOnCaptionButtonClickListener);
+        }
         final View back = caption.findViewById(R.id.back_button);
-        back.setOnClickListener(mOnCaptionButtonClickListener);
+        if (back != null) {
+            back.setOnClickListener(mOnCaptionButtonClickListener);
+        }
         final View minimize = caption.findViewById(R.id.minimize_window);
-        minimize.setOnClickListener(mOnCaptionButtonClickListener);
+        if (minimize != null) {
+            minimize.setOnClickListener(mOnCaptionButtonClickListener);
+        }
         final View maximize = caption.findViewById(R.id.maximize_window);
-        maximize.setOnClickListener(mOnCaptionButtonClickListener);
-    }
-
-    private void bindData(View rootView, RunningTaskInfo taskInfo) {
-        // Set up the tint first so that the drawable can be stylized when loaded.
-        setupCaptionColor(taskInfo);
-
-        final boolean isFullscreen =
-                taskInfo.getWindowingMode() == WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
-        rootView.findViewById(R.id.maximize_window)
-                .setBackgroundResource(isFullscreen ? R.drawable.decor_restore_button_dark
-                        : R.drawable.decor_maximize_button_dark);
-    }
-
-    private void setupCaptionColor(RunningTaskInfo taskInfo) {
-        if (TaskInfoKt.isTransparentCaptionBarAppearance(taskInfo)) {
-            setCaptionColor(Color.TRANSPARENT);
-        } else {
-            final int statusBarColor = taskInfo.taskDescription.getStatusBarColor();
-            setCaptionColor(statusBarColor);
+        if (maximize != null) {
+            maximize.setOnClickListener(mOnCaptionButtonClickListener);
         }
     }
 
+    private void bindData(View rootView, RunningTaskInfo taskInfo) {
+        if (isDotHandleEnabled() && taskInfo.isFreeform()) {
+            return;
+        }
+        // Set up the tint first so that the drawable can be stylized when loaded.
+        setupCaptionColor(taskInfo);
+
+        final View maximize = rootView.findViewById(R.id.maximize_window);
+        if (maximize != null) {
+            final boolean isFullscreen =
+                    taskInfo.getWindowingMode() == WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+            maximize.setBackgroundResource(isFullscreen ? R.drawable.decor_restore_button_dark
+                    : R.drawable.decor_maximize_button_dark);
+        }
+    }
+
+    private void setupCaptionColor(RunningTaskInfo taskInfo) {
+        if (isDotHandleEnabled()) {
+            return;
+        }
+        if (TaskInfoKt.isTransparentCaptionBarAppearance(taskInfo)) {
+            setCaptionColor(Color.TRANSPARENT);
+        } else {
+            setCaptionColor(resolveOpaqueCaptionColor(taskInfo));
+        }
+    }
+
+    private int resolveOpaqueCaptionColor(RunningTaskInfo taskInfo) {
+        if (taskInfo.taskDescription != null) {
+            final int statusBarColor = taskInfo.taskDescription.getStatusBarColor();
+            if (Color.alpha(statusBarColor) == 0xFF) {
+                return statusBarColor;
+            }
+            final int backgroundColor = taskInfo.taskDescription.getBackgroundColor();
+            if (Color.alpha(backgroundColor) == 0xFF) {
+                return backgroundColor;
+            }
+            final int primaryColor = taskInfo.taskDescription.getPrimaryColor();
+            if (Color.alpha(primaryColor) == 0xFF) {
+                return primaryColor;
+            }
+        }
+        final boolean isNightMode = (taskInfo.configuration.uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        return isNightMode ? 0xFF1F1F1F : 0xFFF2F2F7;
+    }
+
     private void setCaptionColor(int captionColor) {
+        if (isDotHandleEnabled()) {
+            return;
+        }
+        final int opaqueColor = captionColor == Color.TRANSPARENT
+                ? Color.TRANSPARENT : (captionColor | 0xFF000000);
+        mLastCaptionColor = opaqueColor;
         if (mResult.mRootView == null) {
             return;
         }
 
         final View caption = mResult.mRootView.findViewById(R.id.caption);
+        if (!(caption.getBackground() instanceof GradientDrawable)) {
+            return;
+        }
         final GradientDrawable captionDrawable = (GradientDrawable) caption.getBackground();
-        captionDrawable.setColor(captionColor);
+        captionDrawable.setColor(opaqueColor);
 
         final int buttonTintColorRes =
-                Color.valueOf(captionColor).luminance() < 0.5
+                Color.valueOf(opaqueColor).luminance() < 0.5
                         ? R.color.decor_button_light_color
                         : R.color.decor_button_dark_color;
         final ColorStateList buttonTintColor =
                 caption.getResources().getColorStateList(buttonTintColorRes, null /* theme */);
 
         final View back = caption.findViewById(R.id.back_button);
-        back.setBackgroundTintList(buttonTintColor);
+        if (back != null) {
+            back.setBackgroundTintList(buttonTintColor);
+        }
 
         final View minimize = caption.findViewById(R.id.minimize_window);
-        minimize.setBackgroundTintList(buttonTintColor);
+        if (minimize != null) {
+            minimize.setBackgroundTintList(buttonTintColor);
+        }
 
         final View maximize = caption.findViewById(R.id.maximize_window);
-        maximize.setBackgroundTintList(buttonTintColor);
+        if (maximize != null) {
+            maximize.setBackgroundTintList(buttonTintColor);
+        }
 
         final View close = caption.findViewById(R.id.close_window);
-        close.setBackgroundTintList(buttonTintColor);
+        if (close != null) {
+            close.setBackgroundTintList(buttonTintColor);
+        }
+    }
+
+    boolean isHandleMenuOpen() {
+        return mHandleMenu != null;
+    }
+
+    void toggleHandleMenu() {
+        if (mHandleMenu != null) {
+            closeHandleMenu();
+        } else {
+            openHandleMenu();
+        }
+    }
+
+    void openHandleMenu() {
+        if (!isDotHandleEnabled() || mResult.mRootView == null
+                || mDecorationContainerSurface == null || mDecorWindowContext == null) {
+            return;
+        }
+        closeHandleMenu();
+        final Resources res = mDecorWindowContext.getResources();
+        final int maxMenuWidth = Math.max(1, mResult.mWidth - 16);
+        final int menuWidth = Math.min(
+                loadDimensionPixelSize(res, R.dimen.freeform_handle_menu_width), maxMenuWidth);
+        final int menuHeight = loadDimensionPixelSize(res, R.dimen.freeform_handle_menu_height);
+        final int menuX = Math.max(0, (mResult.mWidth - menuWidth) / 2);
+        final int menuY = loadDimensionPixelSize(res, R.dimen.freeform_handle_menu_top_margin);
+
+        final SurfaceSyncGroup ssg = new SurfaceSyncGroup("FreeformHandleMenu");
+        final SurfaceControl.Transaction t = mSurfaceControlTransactionSupplier.get();
+        mHandleMenu = addWindow(R.layout.freeform_handle_menu, "HandleMenu", t, ssg,
+                menuX, menuY, menuWidth, menuHeight);
+        mHandleMenuTaskWidth = mResult.mWidth;
+        mHandleMenuBoundsInTask.set(menuX, menuY, menuX + menuWidth, menuY + menuHeight);
+        ssg.addTransaction(t);
+        ssg.markSyncReady();
+
+        final InputManager inputManager = mContext.getSystemService(InputManager.class);
+        if (inputManager != null) {
+            mMenuInputMonitor = inputManager.monitorGestureInput(
+                    "freeform-handle-menu-" + mTaskInfo.taskId, mDisplay.getDisplayId());
+            if (mMenuInputMonitor != null) {
+                mMenuInputEventReceiver = new InputEventReceiver(
+                        mMenuInputMonitor.getInputChannel(), mHandler.getLooper()) {
+                    @Override
+                    public void onInputEvent(InputEvent event) {
+                        boolean handled = false;
+                        boolean shouldClose = false;
+                        if (event instanceof MotionEvent) {
+                            handled = true;
+                            final MotionEvent ev = (MotionEvent) event;
+                            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                                shouldClose = isTouchOutsideHandleAndMenu(ev);
+                            }
+                        }
+                        finishInputEvent(event, handled);
+                        if (shouldClose) {
+                            closeHandleMenu();
+                        }
+                    }
+                };
+            }
+        }
+
+        final View menuView = mHandleMenu.getView();
+        if (menuView == null) {
+            return;
+        }
+        final View.OnClickListener actionClick = v -> {
+            closeHandleMenu();
+            if (mOnCaptionButtonClickListener != null) {
+                mOnCaptionButtonClickListener.onClick(v);
+            }
+        };
+        final View back = menuView.findViewById(R.id.back_button);
+        if (back != null) back.setOnClickListener(actionClick);
+        final View minimize = menuView.findViewById(R.id.minimize_window);
+        if (minimize != null) minimize.setOnClickListener(actionClick);
+        final View maximize = menuView.findViewById(R.id.maximize_window);
+        if (maximize != null) maximize.setOnClickListener(actionClick);
+        final View close = menuView.findViewById(R.id.close_window);
+        if (close != null) close.setOnClickListener(actionClick);
+    }
+
+    private boolean isTouchOutsideHandleAndMenu(MotionEvent ev) {
+        if (mHandleMenu == null || mTaskInfo == null) {
+            return false;
+        }
+        final Rect taskBounds = mTaskInfo.configuration.windowConfiguration.getBounds();
+        final float localX = ev.getX() - taskBounds.left;
+        final float localY = ev.getY() - taskBounds.top;
+        if (localX >= mHandleMenuBoundsInTask.left && localX <= mHandleMenuBoundsInTask.right
+                && localY >= mHandleMenuBoundsInTask.top
+                && localY <= mHandleMenuBoundsInTask.bottom) {
+            return false;
+        }
+        final int handleW = loadDimensionPixelSize(mContext.getResources(),
+                R.dimen.freeform_handle_width);
+        final int handleH = loadDimensionPixelSize(mContext.getResources(),
+                R.dimen.freeform_handle_height);
+        final int handleLeft = Math.max(0, (taskBounds.width() - handleW) / 2);
+        if (localX >= handleLeft && localX <= handleLeft + handleW
+                && localY >= 0 && localY <= handleH) {
+            return false;
+        }
+        return true;
+    }
+
+    void closeHandleMenu() {
+        if (mMenuInputEventReceiver != null) {
+            mMenuInputEventReceiver.dispose();
+            mMenuInputEventReceiver = null;
+        }
+        if (mMenuInputMonitor != null) {
+            mMenuInputMonitor.dispose();
+            mMenuInputMonitor = null;
+        }
+        mHandleMenuBoundsInTask.setEmpty();
+        if (mHandleMenu == null) {
+            return;
+        }
+        mHandleMenu.releaseView();
+        mHandleMenu = null;
+        mHandleMenuTaskWidth = -1;
     }
 
     boolean isHandlingDragResize() {
@@ -468,8 +738,17 @@ public class CaptionWindowDecoration extends WindowDecoration<WindowDecorLinearL
 
     @Override
     public void close() {
+        closeHandleMenu();
         closeDragResizeListener();
         super.close();
+    }
+
+    @Override
+    int getResizeCaptionHeight() {
+        if (isDotHandleEnabled()) {
+            return 0;
+        }
+        return isWindowCaptionVisible() ? mResult.mCaptionHeight : 0;
     }
 
     @Override

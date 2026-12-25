@@ -448,6 +448,15 @@ public class SettingsProvider extends ContentProvider {
                 mSettingsRegistry.ensureSettingsForUserAndDeviceLocked(user.id,
                         Context.DEVICE_ID_DEFAULT);
             }
+            if (getContext().getResources().getBoolean(R.bool.def_enable_freeform_windows)) {
+                final SettingsState globalSettings = mSettingsRegistry.getSettingsLocked(
+                        SETTINGS_TYPE_GLOBAL, UserHandle.USER_SYSTEM, Context.DEVICE_ID_DEFAULT);
+                final String name = Global.DEVELOPMENT_ENABLE_FREEFORM_WINDOWS_SUPPORT;
+                if (globalSettings != null && globalSettings.getSettingLocked(name).isNull()) {
+                    globalSettings.insertSettingLocked(name, "1", null /* tag */,
+                            true /* makeDefault */, SettingsState.SYSTEM_PACKAGE_NAME);
+                }
+            }
             mSettingsRegistry.syncSsaidTableOnStartLocked();
         }
         handler.post(() -> {

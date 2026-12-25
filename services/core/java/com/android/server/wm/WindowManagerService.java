@@ -830,6 +830,17 @@ public class WindowManagerService extends IWindowManager.Stub
     final TrustedPresentationListenerController mTrustedPresentationListenerController =
             new TrustedPresentationListenerController();
 
+    /**
+     * Whether per-app proportional freeform scaling and floating-window immersive bar handling are
+     * supported on this device. Apps default to normal resizable freeform unless opted into
+     * proportional scaling via {@link #SETTING_FREEFORM_PROPORTIONAL_PACKAGES}.
+     */
+    final boolean mFreeformProportionalScaling;
+    static final String SETTING_FREEFORM_PROPORTIONAL_PACKAGES =
+            "udon_freeform_proportional_packages";
+    private final ArraySet<String> mFreeformProportionalPackages = new ArraySet<>();
+    private final float mFreeformCaptionHeightDp;
+
     @VisibleForTesting
     final class SettingsObserver extends ContentObserver {
         private final Uri mDisplayInversionEnabledUri =
@@ -862,6 +873,8 @@ public class WindowManagerService extends IWindowManager.Stub
                 Settings.Global.MAXIMUM_OBSCURING_OPACITY_FOR_TOUCH);
         private final Uri mDevelopmentOverrideDesktopExperienceUri = Settings.Global.getUriFor(
                 Settings.Global.DEVELOPMENT_OVERRIDE_DESKTOP_EXPERIENCE_FEATURES);
+        private final Uri mFreeformProportionalPackagesUri = Settings.Secure.getUriFor(
+                SETTING_FREEFORM_PROPORTIONAL_PACKAGES);
 
         public SettingsObserver() {
             super(new Handler());
@@ -897,6 +910,8 @@ public class WindowManagerService extends IWindowManager.Stub
             resolver.registerContentObserver(mMaximumObscuringOpacityForTouchUri, false, this,
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(mDevelopmentOverrideDesktopExperienceUri, false, this,
+                    UserHandle.USER_ALL);
+            resolver.registerContentObserver(mFreeformProportionalPackagesUri, false, this,
                     UserHandle.USER_ALL);
         }
 
@@ -950,6 +965,11 @@ public class WindowManagerService extends IWindowManager.Stub
                 return;
             }
 
+            if (mFreeformProportionalPackagesUri.equals(uri)) {
+                updateFreeformProportionalPackages(true /* notifyTasks */);
+                return;
+            }
+
             @UpdateAnimationScaleMode
             final int mode;
             if (mWindowAnimationScaleUri.equals(uri)) {
@@ -970,6 +990,45 @@ public class WindowManagerService extends IWindowManager.Stub
             updateMaximumObscuringOpacityForTouch();
             updateDisableSecureWindows();
             updateMagnifyIme();
+            updateFreeformProportionalPackages(false /* notifyTasks */);
+        }
+
+        void updateFreeformProportionalPackages(boolean notifyTasks) {
+            if (!mFreeformProportionalScaling) {
+                return;
+            }
+            final String raw = Settings.Secure.getStringForUser(
+                    mContext.getContentResolver(), SETTING_FREEFORM_PROPORTIONAL_PACKAGES,
+                    mCurrentUserId);
+            final ArraySet<String> updated = new ArraySet<>();
+            if (raw != null && !raw.isEmpty()) {
+                for (String token : raw.split(",")) {
+                    final String pkg = token.trim();
+                    if (!pkg.isEmpty()) {
+                        updated.add(pkg);
+                    }
+                }
+            }
+            final boolean changed;
+            synchronized (mFreeformProportionalPackages) {
+                changed = !mFreeformProportionalPackages.equals(updated);
+                if (changed) {
+                    mFreeformProportionalPackages.clear();
+                    mFreeformProportionalPackages.addAll(updated);
+                }
+            }
+            if (notifyTasks && changed) {
+                synchronized (mGlobalLock) {
+                    if (mRoot != null) {
+                        mRoot.forAllTasks(task -> {
+                            if (task.inFreeformWindowingMode()) {
+                                task.onFreeformProportionalModeChanged();
+                            }
+                        });
+                    }
+                    mWindowPlacerLocked.requestTraversal();
+                }
+            }
         }
 
         void updateMaximumObscuringOpacityForTouch() {
@@ -1547,6 +1606,13 @@ public class WindowManagerService extends IWindowManager.Stub
 
         mDisplayAreaPolicyProvider = DisplayAreaPolicy.Provider.fromResources(
                 mContext.getResources());
+        mFreeformProportionalScaling = mContext.getResources().getBoolean(
+                R.bool.config_freeformProportionalScaling);
+        final float sysDensity = mContext.getResources().getDisplayMetrics().density;
+        mFreeformCaptionHeightDp = sysDensity > 0f
+                ? mContext.getResources().getDimension(R.dimen.config_freeformCaptionHeight)
+                        / sysDensity
+                : 0f;
 
         mDisplayHashController = new DisplayHashController(mContext);
         setGlobalShadowSettings();
@@ -1585,6 +1651,25 @@ public class WindowManagerService extends IWindowManager.Stub
 
     DisplayAreaPolicy.Provider getDisplayAreaPolicyProvider() {
         return mDisplayAreaPolicyProvider;
+    }
+
+    boolean isFreeformProportionalScalingForPackage(@Nullable String packageName) {
+        if (!mFreeformProportionalScaling || packageName == null) {
+            return false;
+        }
+        synchronized (mFreeformProportionalPackages) {
+            return mFreeformProportionalPackages.contains(packageName);
+        }
+    }
+
+    int getFreeformCaptionHeightPx(int densityDpi) {
+        if (mFreeformCaptionHeightDp <= 0f) {
+            return 0;
+        }
+        final float density = densityDpi != Configuration.DENSITY_DPI_UNDEFINED
+                ? densityDpi * DisplayMetrics.DENSITY_DEFAULT_SCALE
+                : mContext.getResources().getDisplayMetrics().density;
+        return Math.max(0, (int) (mFreeformCaptionHeightDp * density + 0.5f));
     }
 
     private void setGlobalShadowSettings() {
@@ -4188,6 +4273,10 @@ public class WindowManagerService extends IWindowManager.Stub
             // This call is crucial on user switch to ensure the Magnify IME state
             // is correctly re-evaluated and applied for the new user.
             mSettingsObserver.updateMagnifyIme();
+            if (mSettingsObserver != null) {
+                UiThread.getHandler().post(
+                        () -> mSettingsObserver.updateFreeformProportionalPackages(false));
+            }
         }
     }
 

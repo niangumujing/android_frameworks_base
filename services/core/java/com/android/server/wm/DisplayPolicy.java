@@ -2856,7 +2856,8 @@ public class DisplayPolicy {
         final boolean freeformRootTaskVisible = topFreeformTask != null
                 && topFreeformTask.isVisible();
         final boolean inNonFullscreenFreeformMode = freeformRootTaskVisible
-                && !topFreeformTask.getBounds().equals(mDisplayContent.getBounds());
+                && !topFreeformTask.getBounds().equals(mDisplayContent.getBounds())
+                && !mService.mFreeformProportionalScaling;
         // Always show status/nav bar for non-fullscreen multi window (excluding PiP).
         final boolean showSystemBarsByLegacyPolicy = adjacentTasksVisible
                 || inNonFullscreenFreeformMode;

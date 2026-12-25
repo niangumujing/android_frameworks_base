@@ -97,6 +97,18 @@ public class DragPositioningCallbackUtility {
         if (ctrlType == CTRL_TYPE_UNDEFINED) {
             return;
         }
+        if (windowDecoration.shouldPreserveAspectRatioOnResize()) {
+            final float customMinWidth = windowDecoration.getProportionalMinWidth();
+            final float customMinHeight = windowDecoration.getProportionalMinHeight();
+            final float minWidth = customMinWidth > 0f ? customMinWidth
+                    : getMinWidth(displayController, windowDecoration, canEnterDesktopMode);
+            final float minHeight = customMinHeight > 0f ? customMinHeight
+                    : getMinHeight(displayController, windowDecoration, canEnterDesktopMode);
+            result.boundsChanged = resizeProportionally(ctrlType, repositionTaskBounds,
+                    taskBoundsAtDragStart, stableBounds, delta, minWidth, minHeight,
+                    windowDecoration.getResizeCaptionHeight());
+            return;
+        }
 
         final int oldLeft = repositionTaskBounds.left;
         final int oldTop = repositionTaskBounds.top;
@@ -200,6 +212,73 @@ public class DragPositioningCallbackUtility {
                 || oldTop != repositionTaskBounds.top
                 || oldRight != repositionTaskBounds.right
                 || oldBottom != repositionTaskBounds.bottom;
+    }
+
+    private static boolean resizeProportionally(int ctrlType, Rect result, Rect start,
+            Rect stable, PointF delta, float minWidth, float minHeight, int rawCaptionHeight) {
+        if (start.isEmpty()) {
+            return false;
+        }
+        final int captionHeight = Math.max(0, Math.min(rawCaptionHeight, start.height() - 1));
+        final boolean left = (ctrlType & CTRL_TYPE_LEFT) != 0;
+        final boolean right = (ctrlType & CTRL_TYPE_RIGHT) != 0;
+        final boolean top = (ctrlType & CTRL_TYPE_TOP) != 0;
+        final boolean bottom = (ctrlType & CTRL_TYPE_BOTTOM) != 0;
+        final double width = start.width();
+        final double contentHeight = start.height() - captionHeight;
+        final double horizontal = left || right ? width : 0;
+        final double vertical = top || bottom ? contentHeight : 0;
+
+        // Project the drag onto the direction in which the grabbed edge or corner can move.
+        final double scale = 1 + (horizontal * (left ? -delta.x : delta.x)
+                + vertical * (top ? -delta.y : delta.y))
+                / (horizontal * horizontal + vertical * vertical);
+        final double minContentHeight = Math.max(1, minHeight - captionHeight);
+        final double minScale = Math.max(Math.ceil(Math.max(1, minWidth)) / width,
+                Math.ceil(minContentHeight) / contentHeight);
+        final double maxContentHeight = Math.max(0,
+                getMaxResizeSize(start.top, start.bottom, stable.top, stable.bottom, top, bottom)
+                        - captionHeight);
+        final double maxScale = Math.min(
+                getMaxResizeSize(start.left, start.right, stable.left, stable.right, left, right)
+                        / width,
+                maxContentHeight / contentHeight);
+        if (minScale > maxScale) {
+            return false;
+        }
+
+        final double clampedScale = Math.max(minScale, Math.min(scale, maxScale));
+        final int newWidth = (int) Math.round(width * clampedScale);
+        final int newHeight = (int) Math.round(contentHeight * clampedScale) + captionHeight;
+        final int newLeft = getResizedStart(start.left, start.right, newWidth, left, right);
+        final int newTop = getResizedStart(start.top, start.bottom, newHeight, top, bottom);
+        final int newRight = newLeft + newWidth;
+        final int newBottom = newTop + newHeight;
+        if (result.left == newLeft && result.top == newTop && result.right == newRight
+                && result.bottom == newBottom) {
+            return false;
+        }
+        result.set(newLeft, newTop, newRight, newBottom);
+        return true;
+    }
+
+    private static int getMaxResizeSize(int start, int end, int limitStart, int limitEnd,
+            boolean resizeStart, boolean resizeEnd) {
+        // A task can start partially offscreen after it is moved. Don't expand it farther out.
+        final int spaceAtStart = Math.max(0, start - limitStart);
+        final int spaceAtEnd = Math.max(0, limitEnd - end);
+        final int extraSpace = resizeStart ? spaceAtStart : resizeEnd ? spaceAtEnd
+                : 2 * Math.min(spaceAtStart, spaceAtEnd);
+        return end - start + extraSpace;
+    }
+
+    private static int getResizedStart(int start, int end, int size, boolean resizeStart,
+            boolean resizeEnd) {
+        // Keep the opposite edge fixed, or keep the center fixed on the secondary axis.
+        if (resizeStart) {
+            return end - size;
+        }
+        return resizeEnd ? start : start + (end - start - size) / 2;
     }
 
     private static boolean isExceedingPinnedLayerConstraint(int taskDimension,

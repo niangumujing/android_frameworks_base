@@ -84,6 +84,7 @@ import android.view.Surface;
 import android.view.SurfaceControl;
 import android.view.SurfaceControl.Builder;
 import android.view.SurfaceControlViewHost;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.window.IWindowContainerToken;
 import android.window.WindowContainerToken;
@@ -426,8 +427,32 @@ class WindowContainer<E extends WindowContainer> extends ConfigurationContainer<
                         + " already exists. Overwriting.");
             }
         }
+        final InsetsSource prev = mLocalInsetsSources.get(id);
+        final int prevHeight = getLocalCaptionSourceHeight(prev);
         mLocalInsetsSources.put(id, source);
         mDisplayContent.getInsetsStateController().updateAboveInsetsState(true);
+        if (provider.getType() == WindowInsets.Type.captionBar()
+                && getLocalCaptionSourceHeight(source) != prevHeight) {
+            onLocalCaptionInsetChanged();
+        }
+    }
+
+    private static int getLocalCaptionSourceHeight(@Nullable InsetsSource source) {
+        if (source == null) {
+            return -1;
+        }
+        final int frameHeight = source.getFrame().height();
+        if (frameHeight > 0) {
+            return frameHeight;
+        }
+        final android.graphics.Insets attached = source.getAttachedInsets();
+        if (attached != null && attached.top > 0) {
+            return attached.top;
+        }
+        return frameHeight;
+    }
+
+    void onLocalCaptionInsetChanged() {
     }
 
     private class DeathRecipient implements IBinder.DeathRecipient {
@@ -475,6 +500,9 @@ class WindowContainer<E extends WindowContainer> extends ConfigurationContainer<
         final int id = provider.getId();
         if (removeLocalInsetsSource(id) && mDisplayContent != null) {
             mDisplayContent.getInsetsStateController().updateAboveInsetsState(true);
+            if (provider.getType() == WindowInsets.Type.captionBar()) {
+                onLocalCaptionInsetChanged();
+            }
         }
         if (mInsetsOwnerDeathRecipientMap == null) {
             return;

@@ -86,6 +86,7 @@ private constructor(
     private val shadeExpansionTargetDisplayInteractor: ShadeExpansionTargetDisplayInteractor,
     private val lazyShadeDisplaysRepository: Lazy<ShadeDisplaysRepository>,
     private val statusBarWindowControllerStore: StatusBarWindowControllerStore,
+    private val freeformSidebarController: FreeformSidebarController,
 ) : ViewController<PhoneStatusBarView>(view) {
 
     private lateinit var clock: Clock
@@ -426,6 +427,17 @@ private constructor(
                 }
             }
 
+            if (freeformSidebarController.onStatusBarTouchEvent(
+                    mView,
+                    event,
+                    panelExpansionInteractor.isFullyCollapsed,
+                    shadeViewController.isViewEnabled,
+                    centralSurfaces.commandQueuePanelsEnabled,
+                )
+            ) {
+                return true
+            }
+
             return shadeViewController.handleExternalTouch(event)
         }
 
@@ -471,6 +483,7 @@ private constructor(
         private val shadeExpansionTargetDisplayInteractor: ShadeExpansionTargetDisplayInteractor,
         private val lazyShadeDisplaysRepository: Lazy<ShadeDisplaysRepository>,
         private val statusBarWindowControllerStore: StatusBarWindowControllerStore,
+        private val freeformSidebarController: FreeformSidebarController,
     ) {
         fun create(view: PhoneStatusBarView): PhoneStatusBarViewController {
             return PhoneStatusBarViewController(
@@ -496,6 +509,7 @@ private constructor(
                 shadeExpansionTargetDisplayInteractor,
                 lazyShadeDisplaysRepository,
                 statusBarWindowControllerStore,
+                freeformSidebarController,
             )
         }
     }

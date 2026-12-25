@@ -161,6 +161,7 @@ import android.util.DisplayMetrics;
 import android.util.Slog;
 import android.util.proto.ProtoOutputStream;
 import android.view.DisplayInfo;
+import android.view.InsetsSource;
 import android.view.InsetsState;
 import android.view.SurfaceControl;
 import android.view.WindowInsets;
@@ -2073,7 +2074,8 @@ class Task extends TaskFragment {
      * @return True if the requested bounds are okay for a resizing request.
      */
     private boolean canResizeToBounds(Rect bounds) {
-        if (bounds == null || !inFreeformWindowingMode()) {
+        if (bounds == null || !inFreeformWindowingMode()
+                || isFreeformProportionalScalingEnabled()) {
             // Note: If not on the freeform workspace, we ignore the bounds.
             return true;
         }
@@ -2393,11 +2395,220 @@ class Task extends TaskFragment {
             return;
         }
 
-        adjustForMinimalTaskDimensions(outOverrideBounds, previousBounds, newParentConfig);
         if (windowingMode == WINDOWING_MODE_FREEFORM) {
+            if (isFreeformProportionalScalingEnabled()) {
+                normalizeFreeformProportionalBounds(outOverrideBounds, newParentConfig);
+            } else {
+                adjustForMinimalTaskDimensions(outOverrideBounds, previousBounds, newParentConfig);
+            }
             computeFreeformBounds(outOverrideBounds, newParentConfig);
             return;
         }
+        adjustForMinimalTaskDimensions(outOverrideBounds, previousBounds, newParentConfig);
+    }
+
+    private int mLastFreeformCaptionHeight = -1;
+
+    boolean isFreeformProportionalScalingEnabled() {
+        if (!mWmService.mFreeformProportionalScaling) {
+            return false;
+        }
+        return mWmService.isFreeformProportionalScalingForPackage(getFreeformScalingPackageName());
+    }
+
+    @Nullable
+    private String getFreeformScalingPackageName() {
+        if (realActivity != null) {
+            return realActivity.getPackageName();
+        }
+        final ActivityRecord root = getRootActivity();
+        if (root != null && root.packageName != null) {
+            return root.packageName;
+        }
+        final ActivityRecord top = getTopNonFinishingActivity();
+        if (top != null && top.packageName != null) {
+            return top.packageName;
+        }
+        if (origActivity != null) {
+            return origActivity.getPackageName();
+        }
+        return null;
+    }
+
+    void onFreeformProportionalModeChanged() {
+        if (getParent() != null && inFreeformWindowingMode()) {
+            onConfigurationChanged(getParent().getConfiguration());
+        }
+    }
+
+    @Override
+    void onLocalCaptionInsetChanged() {
+        if (!isFreeformProportionalScalingEnabled() || !inFreeformWindowingMode()
+                || getParent() == null) {
+            return;
+        }
+        final int captionHeight = getFreeformCaptionHeight(getBounds(), getConfiguration());
+        if (captionHeight != mLastFreeformCaptionHeight) {
+            onConfigurationChanged(getParent().getConfiguration());
+        }
+    }
+
+    int getFreeformCaptionHeight(@NonNull Rect taskBounds, @NonNull Configuration config) {
+        int captionHeight = -1;
+        if (mLocalInsetsSources != null) {
+            for (int i = mLocalInsetsSources.size() - 1; i >= 0; i--) {
+                final InsetsSource source = mLocalInsetsSources.valueAt(i);
+                if (source.getType() == WindowInsets.Type.captionBar()) {
+                    int h = source.getFrame().height();
+                    if (h <= 0) {
+                        final android.graphics.Insets attached = source.getAttachedInsets();
+                        if (attached != null && attached.top > 0) {
+                            h = attached.top;
+                        }
+                    }
+                    if (h >= 0) {
+                        captionHeight = h;
+                    }
+                    break;
+                }
+            }
+        }
+        if (captionHeight < 0) {
+            captionHeight = mWmService.getFreeformCaptionHeightPx(config.densityDpi);
+        }
+        final int maxCaption = taskBounds.isEmpty() ? captionHeight : taskBounds.height() / 2;
+        return Math.max(0, Math.min(captionHeight, maxCaption));
+    }
+
+    private void getFreeformSafeBounds(@NonNull DisplayContent display,
+            @NonNull Rect outSafeBounds) {
+        display.getStableRect(outSafeBounds);
+        final InsetsState rawInsets = display.getInsetsStateController().getRawInsetsState();
+        for (int i = rawInsets.sourceSize() - 1; i >= 0; i--) {
+            final InsetsSource source = rawInsets.sourceAt(i);
+            if (source.getType() == WindowInsets.Type.statusBars() && source.isVisible()) {
+                final Rect frame = source.getFrame();
+                if (!frame.isEmpty() && frame.top == 0 && frame.bottom > outSafeBounds.top) {
+                    outSafeBounds.top = frame.bottom;
+                }
+            }
+        }
+    }
+
+    private void normalizeFreeformProportionalBounds(@NonNull Rect outBounds,
+            @NonNull Configuration parentConfig) {
+        if (mDisplayContent == null) {
+            return;
+        }
+        final int displayShort = Math.min(
+                mDisplayContent.mBaseDisplayWidth, mDisplayContent.mBaseDisplayHeight);
+        final int displayLong = Math.max(
+                mDisplayContent.mBaseDisplayWidth, mDisplayContent.mBaseDisplayHeight);
+        if (displayShort <= 0 || displayLong <= 0) {
+            return;
+        }
+
+        final Rect stableBounds = new Rect();
+        getFreeformSafeBounds(mDisplayContent, stableBounds);
+        if (stableBounds.isEmpty()) {
+            stableBounds.set(parentConfig.windowConfiguration.getBounds());
+        }
+        if (stableBounds.isEmpty()) {
+            return;
+        }
+
+        final int densityDpi = parentConfig.densityDpi != Configuration.DENSITY_DPI_UNDEFINED
+                ? parentConfig.densityDpi
+                : mDisplayContent.getConfiguration().densityDpi;
+        final float density = densityDpi * DisplayMetrics.DENSITY_DEFAULT_SCALE;
+        final int captionHeight = getFreeformCaptionHeight(
+                outBounds.isEmpty() ? stableBounds : outBounds, parentConfig);
+        mLastFreeformCaptionHeight = captionHeight;
+
+        final ActivityRecord topActivity = getTopNonFinishingActivity();
+        int reqOrientation = topActivity != null
+                ? topActivity.getRequestedConfigurationOrientation()
+                : Configuration.ORIENTATION_UNDEFINED;
+        if (reqOrientation == Configuration.ORIENTATION_UNDEFINED) {
+            final ActivityRecord root = getRootActivity();
+            if (root != null) {
+                reqOrientation = root.getRequestedConfigurationOrientation();
+            }
+        }
+        // Default unspecified-orientation apps to portrait in floating windows (even when the
+        // underlying display is landscape, e.g. over a fullscreen game); only explicit landscape
+        // apps/games open as landscape floating windows.
+        final boolean isLandscape = (reqOrientation == Configuration.ORIENTATION_LANDSCAPE);
+
+        final int appW = isLandscape ? displayLong : displayShort;
+        final int appH = isLandscape ? displayShort : displayLong;
+
+        final int minTotalW = Math.max(1, Math.round(120f * density));
+        final int minTotalH = Math.max(captionHeight + 1, Math.round(120f * density));
+        final int minContentH = Math.max(1, minTotalH - captionHeight);
+        final int maxW = Math.max(1, stableBounds.width());
+        final int maxContentH = Math.max(1, stableBounds.height() - captionHeight);
+
+        final float maxScale = Math.min(1f,
+                Math.min((float) maxW / appW, (float) maxContentH / appH));
+        final float minScale = Math.min(maxScale,
+                Math.max((float) minTotalW / appW, (float) minContentH / appH));
+
+        if (!outBounds.isEmpty()) {
+            final int curW = outBounds.width();
+            final int curContentH = outBounds.height() - captionHeight;
+            final int expectedContentH = (int) Math.round((double) curW * appH / appW);
+            final boolean ratioMatches = curContentH > 0
+                    && Math.abs(curContentH - expectedContentH) <= 2;
+            final boolean withinMin = curW >= Math.round(appW * minScale) - 2
+                    && curContentH >= Math.round(appH * minScale) - 2;
+            final boolean withinMax = curW <= maxW && outBounds.height() <= stableBounds.height();
+            if (ratioMatches && withinMin && withinMax) {
+                return;
+            }
+        }
+
+        final float targetScale;
+        final boolean orientationChanged = !outBounds.isEmpty()
+                && ((outBounds.width() > Math.max(1, outBounds.height() - captionHeight))
+                        != isLandscape);
+        if (outBounds.isEmpty() || orientationChanged) {
+            if (isLandscape && stableBounds.width() < stableBounds.height()) {
+                targetScale = (stableBounds.width() * 0.85f) / appW;
+            } else if (!isLandscape && stableBounds.width() < stableBounds.height()) {
+                targetScale = 0.55f;
+            } else if (!isLandscape) {
+                targetScale = 0.85f * maxScale;
+            } else {
+                targetScale = 0.58f * maxScale;
+            }
+        } else if (stableBounds.width() < stableBounds.height()) {
+            targetScale = (float) outBounds.width() / appW;
+        } else {
+            targetScale = Math.min((float) outBounds.width() / appW,
+                    (float) Math.max(1, outBounds.height() - captionHeight) / appH);
+        }
+
+        final float scale = Math.max(minScale, Math.min(targetScale, maxScale));
+        final int newW = Math.max(1, Math.min(maxW, Math.round(appW * scale)));
+        final int newContentH = Math.max(1, Math.min(maxContentH, Math.round(appH * scale)));
+        final int newH = newContentH + captionHeight;
+
+        int newLeft;
+        int newTop;
+        if (outBounds.isEmpty()) {
+            newLeft = stableBounds.left + (stableBounds.width() - newW) / 2;
+            newTop = stableBounds.top + (stableBounds.height() - newH) / 2;
+        } else if (orientationChanged) {
+            newLeft = outBounds.centerX() - newW / 2;
+            newTop = outBounds.centerY() - newH / 2;
+        } else {
+            newLeft = outBounds.left;
+            newTop = outBounds.top;
+        }
+        newLeft = Math.max(stableBounds.left, Math.min(newLeft, stableBounds.right - newW));
+        newTop = Math.max(stableBounds.top, Math.min(newTop, stableBounds.bottom - newH));
+        outBounds.set(newLeft, newTop, newLeft + newW, newTop + newH);
     }
 
     void adjustForMinimalTaskDimensions(@NonNull Rect bounds, @NonNull Rect previousBounds,
@@ -2474,7 +2685,7 @@ class Task extends TaskFragment {
             // by touch. Because its caption is covered by system bar. So we exclude them
             // from root task bounds. and then caption will be shown inside stable area.
             final Rect stableBounds = new Rect();
-            display.getStableRect(stableBounds);
+            getFreeformSafeBounds(display, stableBounds);
             parentBounds.intersect(stableBounds);
         }
 

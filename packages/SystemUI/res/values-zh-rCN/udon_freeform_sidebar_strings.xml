@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Udon OS
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="udon_freeform_panel_title">小窗应用</string>
+    <string name="udon_freeform_panel_all_apps_title">全部应用</string>
+    <string name="udon_freeform_panel_hint">长按图标固定常用</string>
+    <string name="udon_freeform_panel_float_current">当前小窗</string>
+    <string name="udon_freeform_panel_show_all">全部应用</string>
+    <string name="udon_freeform_panel_show_recent">返回最近常用</string>
+    <string name="udon_freeform_panel_pinned">已固定 %1$s</string>
+    <string name="udon_freeform_panel_unpinned">已取消固定 %1$s</string>
+    <string name="udon_freeform_panel_empty">暂无可浮窗应用</string>
+    <string name="udon_freeform_panel_launch_failed">无法以小窗打开该应用</string>
+</resources>

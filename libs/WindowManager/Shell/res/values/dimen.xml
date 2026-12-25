@@ -442,8 +442,23 @@
     <!-- The thickness of shadows of a window that doesn't have focus in DIP. -->
     <dimen name="freeform_decor_shadow_unfocused_thickness">5dp</dimen>
 
+    <!-- Corner radius of a freeform task with the standard caption. -->
+    <dimen name="freeform_decor_corner_radius">0dp</dimen>
+
     <!-- Height of button (32dp)  + 2 * margin (5dp each). -->
     <dimen name="freeform_decor_caption_height">42dp</dimen>
+
+    <!-- Minimum resize bounds when proportional freeform scaling is enabled.
+         0dp falls back to the task's default minimum dimensions. -->
+    <dimen name="freeform_proportional_min_width">0dp</dimen>
+    <dimen name="freeform_proportional_min_height">0dp</dimen>
+
+    <!-- Dimensions for the centered 3-dot floating handle and its expandable action pill. -->
+    <dimen name="freeform_handle_width">76dp</dimen>
+    <dimen name="freeform_handle_height">28dp</dimen>
+    <dimen name="freeform_handle_menu_width">156dp</dimen>
+    <dimen name="freeform_handle_menu_height">44dp</dimen>
+    <dimen name="freeform_handle_menu_top_margin">30dp</dimen>
 
     <!-- The height of the app handle shown for Foldables / Tablets. -->
     <dimen name="app_handle_height">4dp</dimen>

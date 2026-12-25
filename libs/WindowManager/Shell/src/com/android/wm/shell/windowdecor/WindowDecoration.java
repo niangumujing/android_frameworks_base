@@ -16,6 +16,7 @@
 
 package com.android.wm.shell.windowdecor;
 
+import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
 import static android.content.pm.ActivityInfo.CONFIG_ASSETS_PATHS;
 import static android.content.pm.ActivityInfo.CONFIG_UI_MODE;
 import static android.view.WindowInsets.Type.statusBars;
@@ -29,9 +30,11 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.app.ActivityManager.RunningTaskInfo;
 import android.app.WindowConfiguration.WindowingMode;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.database.ContentObserver;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
@@ -39,9 +42,14 @@ import android.graphics.Rect;
 import android.graphics.Region;
 import android.gui.BorderSettings;
 import android.gui.BoxShadowSettings;
+import android.net.Uri;
 import android.os.Binder;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Trace;
+import android.os.UserHandle;
+import android.provider.Settings;
+import android.util.ArraySet;
 import android.view.Display;
 import android.view.InsetsSource;
 import android.view.InsetsState;
@@ -57,6 +65,7 @@ import android.window.TaskConstants;
 import android.window.WindowContainerTransaction;
 
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.wm.shell.R;
 import com.android.wm.shell.ShellTaskOrganizer;
 import com.android.wm.shell.common.BoxShadowHelper;
 import com.android.wm.shell.common.DisplayController;
@@ -250,6 +259,120 @@ public abstract class WindowDecoration<T extends View & TaskFocusStateConsumer>
         return mTaskSurface;
     }
 
+    boolean shouldPreserveAspectRatioOnResize() {
+        if (mTaskInfo == null || mTaskInfo.getWindowingMode() != WINDOWING_MODE_FREEFORM
+                || !mContext.getResources().getBoolean(
+                        R.bool.config_freeformResizePreserveAspectRatio)) {
+            return false;
+        }
+        final String pkg = getFreeformTaskPackageName();
+        return pkg != null && FreeformProportionalModeCache.isProportional(mContext, pkg);
+    }
+
+    @Nullable
+    private String getFreeformTaskPackageName() {
+        if (mTaskInfo == null) {
+            return null;
+        }
+        if (mTaskInfo.realActivity != null) {
+            return mTaskInfo.realActivity.getPackageName();
+        }
+        if (mTaskInfo.baseActivity != null) {
+            return mTaskInfo.baseActivity.getPackageName();
+        }
+        if (mTaskInfo.topActivity != null) {
+            return mTaskInfo.topActivity.getPackageName();
+        }
+        return null;
+    }
+
+    private static final class FreeformProportionalModeCache {
+        private static final String SETTING_KEY = "udon_freeform_proportional_packages";
+        private static final Object LOCK = new Object();
+        private static final ArraySet<String> PACKAGES = new ArraySet<>();
+        private static boolean sInitialized;
+
+        static boolean isProportional(@NonNull Context context, @NonNull String packageName) {
+            ensureInitialized(context);
+            synchronized (LOCK) {
+                return PACKAGES.contains(packageName);
+            }
+        }
+
+        private static void ensureInitialized(@NonNull Context context) {
+            synchronized (LOCK) {
+                if (sInitialized) {
+                    return;
+                }
+                sInitialized = true;
+            }
+            final Context appContext = context.getApplicationContext() != null
+                    ? context.getApplicationContext() : context;
+            final ContentResolver resolver = appContext.getContentResolver();
+            if (resolver == null) {
+                return;
+            }
+            reload(resolver);
+            try {
+                final Uri uri = Settings.Secure.getUriFor(SETTING_KEY);
+                final Handler handler = new Handler(Looper.getMainLooper());
+                resolver.registerContentObserver(uri, false, new ContentObserver(handler) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        reload(resolver);
+                    }
+                }, UserHandle.USER_ALL);
+            } catch (Throwable ignored) {
+                // Unit tests may pass a mock ContentResolver that does not support observers.
+            }
+        }
+
+        private static void reload(@NonNull ContentResolver resolver) {
+            String raw = null;
+            try {
+                raw = Settings.Secure.getStringForUser(
+                        resolver, SETTING_KEY, UserHandle.USER_CURRENT);
+            } catch (Throwable ignored) {
+                try {
+                    raw = Settings.Secure.getString(resolver, SETTING_KEY);
+                } catch (Throwable ignored2) {
+                    return;
+                }
+            }
+            final ArraySet<String> updated = new ArraySet<>();
+            if (raw != null && !raw.isEmpty()) {
+                for (String token : raw.split(",")) {
+                    final String pkg = token.trim();
+                    if (!pkg.isEmpty()) {
+                        updated.add(pkg);
+                    }
+                }
+            }
+            synchronized (LOCK) {
+                PACKAGES.clear();
+                PACKAGES.addAll(updated);
+            }
+        }
+    }
+
+    int getResizeCaptionHeight() {
+        return 0;
+    }
+
+    boolean isWindowCaptionVisible() {
+        return mIsCaptionVisible;
+    }
+
+    float getProportionalMinWidth() {
+        return mContext.getResources()
+                .getDimensionPixelSize(R.dimen.freeform_proportional_min_width);
+    }
+
+    float getProportionalMinHeight() {
+        return mContext.getResources()
+                .getDimensionPixelSize(R.dimen.freeform_proportional_min_height);
+    }
+
     /**
      * Used by {@link WindowDecoration} to trigger a new relayout because the requirements for a
      * relayout weren't satisfied are satisfied now.
@@ -284,7 +407,7 @@ public abstract class WindowDecoration<T extends View & TaskFocusStateConsumer>
         if (!mTaskInfo.isVisible) {
             releaseViews(wct);
             if (params.mSetTaskVisibilityPositionAndCrop) {
-                finishT.hide(mTaskSurface);
+                finishT.setShadowRadius(mTaskSurface, 0f).hide(mTaskSurface);
             }
             Trace.endSection(); // WindowDecoration#relayout
             return;
@@ -765,6 +888,7 @@ public abstract class WindowDecoration<T extends View & TaskFocusStateConsumer>
                 .build();
         t.setPosition(windowSurfaceControl, xPos, yPos)
                 .setWindowCrop(windowSurfaceControl, width, height)
+                .setLayer(windowSurfaceControl, CAPTION_LAYER_Z_ORDER + 1)
                 .show(windowSurfaceControl);
         final WindowManager.LayoutParams lp =
                 new WindowManager.LayoutParams(

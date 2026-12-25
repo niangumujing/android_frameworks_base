@@ -238,7 +238,7 @@ public class FreeformTaskTransitionHandler
 
         SurfaceControl.Transaction t = new SurfaceControl.Transaction();
         SurfaceControl sc = change.getLeash();
-        finishT.hide(sc);
+        finishT.setShadowRadius(sc, 0f).hide(sc);
         final Context displayContext =
                 mDisplayController.getDisplayContext(taskInfo.displayId);
         if (displayContext == null) {
@@ -273,7 +273,7 @@ public class FreeformTaskTransitionHandler
                 .setFloatValues(0f, 1f);
         SurfaceControl.Transaction t = new SurfaceControl.Transaction();
         SurfaceControl sc = change.getLeash();
-        finishT.hide(sc);
+        finishT.setShadowRadius(sc, 0f).hide(sc);
         final Rect startBounds = new Rect(change.getStartAbsBounds());
         animator.addUpdateListener(animation -> {
             final float newTop = startBounds.top + (animation.getAnimatedFraction() * screenHeight);

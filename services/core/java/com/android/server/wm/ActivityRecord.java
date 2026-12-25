@@ -5375,7 +5375,8 @@ final class ActivityRecord extends WindowToken {
         final TaskFragment taskFragment = getTaskFragment();
         return taskFragment != null && taskFragment.canAffectSystemUiFlags()
                 && isVisible()
-                && !mWaitForEnteringPinnedMode && !inPinnedWindowingMode();
+                && !mWaitForEnteringPinnedMode && !inPinnedWindowingMode()
+                && !(mWmService.mFreeformProportionalScaling && inFreeformWindowingMode());
     }
 
     @Override
@@ -7456,6 +7457,7 @@ final class ActivityRecord extends WindowToken {
             return;
         }
         final int originalRelaunchingCount = mPendingRelaunchCount;
+        final boolean wasFreeformScaled = isInFreeformScaledMode();
         // This is necessary in order to avoid going into size compat mode when the orientation
         // change request comes from the app
         if (getRequestedConfigurationOrientation(false, requestedOrientation)
@@ -7468,6 +7470,10 @@ final class ActivityRecord extends WindowToken {
                 "Setting requested orientation %s for %s",
                 ActivityInfo.screenOrientationToString(requestedOrientation), this);
         final int resolvedOrientation = setOrientation(requestedOrientation, this);
+        if (wasFreeformScaled && !isInFreeformScaledMode() && getParent() != null
+                && inFreeformWindowingMode()) {
+            onConfigurationChanged(getParent().getConfiguration());
+        }
         if (resolvedOrientation != requestedOrientation
                 && isRestrictedFixedOrientation(requestedOrientation)) {
             Slog.i(TAG, "Ignoring requested fixed orientation "
@@ -7592,6 +7598,10 @@ final class ActivityRecord extends WindowToken {
         return mAppCompatController.getSizeCompatModePolicy().getAppCompatDisplayInsets();
     }
 
+    boolean isInFreeformScaledMode() {
+        return mAppCompatController.getSizeCompatModePolicy().isInFreeformScaledMode();
+    }
+
     /**
      * @return {@code true} if this activity is in size compatibility mode that uses the different
      *         density than its parent or its bounds don't fit in parent naturally.
@@ -7712,40 +7722,48 @@ final class ActivityRecord extends WindowToken {
                                         == WINDOWING_MODE_FULLSCREEN));
         // TODO(b/181207944): Consider removing the if condition and always run
         // resolveFixedOrientationConfiguration() since this should be applied for all cases.
-        if (isFixedOrientationLetterboxAllowed) {
-            resolveFixedOrientationConfiguration(newParentConfiguration);
-        }
-        // If activity in fullscreen mode is letterboxed because of fixed orientation then bounds
-        // are already calculated in resolveFixedOrientationConfiguration.
-        // Don't apply aspect ratio if app is overridden to fullscreen by device user/manufacturer.
-        aspectRatioPolicy.resolveAspectRatioRestrictionIfNeeded(newParentConfiguration);
-        final AppCompatDisplayInsets appCompatDisplayInsets = getAppCompatDisplayInsets();
-        if (appCompatDisplayInsets != null) {
-            scmPolicy.resolveSizeCompatModeConfiguration(newParentConfiguration,
-                    appCompatDisplayInsets, mTmpBounds);
-        } else if (inMultiWindowMode() && !isFixedOrientationLetterboxAllowed) {
-            // We ignore activities' requested orientation in multi-window modes. They may be
-            // taken into consideration in resolveFixedOrientationConfiguration call above.
-            resolvedConfig.orientation = Configuration.ORIENTATION_UNDEFINED;
-            // If the activity has requested override bounds, the configuration needs to be
-            // computed accordingly.
-            if (!matchParentBounds()) {
-                computeConfigByResolveHint(resolvedConfig, newParentConfiguration);
+        final boolean shouldScaleFreeform =
+                shouldApplyFreeformProportionalScaling(newParentConfiguration);
+        if (shouldScaleFreeform) {
+            scmPolicy.resolveFreeformScaledConfiguration(newParentConfiguration);
+        } else {
+            scmPolicy.clearFreeformScaledModeIfNeeded();
+            if (isFixedOrientationLetterboxAllowed) {
+                resolveFixedOrientationConfiguration(newParentConfiguration);
             }
-        }
+            // If activity in fullscreen mode is letterboxed because of fixed orientation then
+            // bounds are already calculated in resolveFixedOrientationConfiguration.
+            // Don't apply aspect ratio if app is overridden to fullscreen by device
+            // user/manufacturer.
+            aspectRatioPolicy.resolveAspectRatioRestrictionIfNeeded(newParentConfiguration);
+            final AppCompatDisplayInsets appCompatDisplayInsets = getAppCompatDisplayInsets();
+            if (appCompatDisplayInsets != null) {
+                scmPolicy.resolveSizeCompatModeConfiguration(newParentConfiguration,
+                        appCompatDisplayInsets, mTmpBounds);
+            } else if (inMultiWindowMode() && !isFixedOrientationLetterboxAllowed) {
+                // We ignore activities' requested orientation in multi-window modes. They may be
+                // taken into consideration in resolveFixedOrientationConfiguration call above.
+                resolvedConfig.orientation = Configuration.ORIENTATION_UNDEFINED;
+                // If the activity has requested override bounds, the configuration needs to be
+                // computed accordingly.
+                if (!matchParentBounds()) {
+                    computeConfigByResolveHint(resolvedConfig, newParentConfiguration);
+                }
+            }
 
-        // If activity can be letterboxed due to a safe region only, use the safe region bounds
-        // as the resolved bounds. We ignore cases where the letterboxing can happen due to other
-        // app compat conditions and a safe region since the safe region app compat is sandboxed
-        // earlier in TaskFragment.ConfigOverrideHint.resolveTmpOverrides.
-        mAppCompatController.getSafeRegionPolicy().resolveSafeRegionBoundsConfigurationIfNeeded(
-                resolvedConfig, newParentConfiguration);
+            // If activity can be letterboxed due to a safe region only, use the safe region bounds
+            // as the resolved bounds. We ignore cases where the letterboxing can happen due to
+            // other app compat conditions and a safe region since the safe region app compat is
+            // sandboxed earlier in TaskFragment.ConfigOverrideHint.resolveTmpOverrides.
+            mAppCompatController.getSafeRegionPolicy().resolveSafeRegionBoundsConfigurationIfNeeded(
+                    resolvedConfig, newParentConfiguration);
 
-        if (isFixedOrientationLetterboxAllowed
-                || scmPolicy.hasAppCompatDisplayInsetsWithoutInheritance()
-                // In fullscreen, can be letterboxed for aspect ratio.
-                || !inMultiWindowMode()) {
-            updateResolvedBoundsPosition(newParentConfiguration);
+            if (isFixedOrientationLetterboxAllowed
+                    || scmPolicy.hasAppCompatDisplayInsetsWithoutInheritance()
+                    // In fullscreen, can be letterboxed for aspect ratio.
+                    || !inMultiWindowMode()) {
+                updateResolvedBoundsPosition(newParentConfiguration);
+            }
         }
 
         boolean isIgnoreOrientationRequest = mDisplayContent != null
@@ -7776,49 +7794,70 @@ final class ActivityRecord extends WindowToken {
         mConfigurationSeq = Math.max(++mConfigurationSeq, 1);
         getResolvedOverrideConfiguration().seq = mConfigurationSeq;
 
-        sandboxPolicy.sandboxBoundsIfNeeded(resolvedConfig, newParentConfiguration);
+        if (!shouldScaleFreeform) {
+            sandboxPolicy.sandboxBoundsIfNeeded(resolvedConfig, newParentConfiguration);
 
-        // TODO(b/392069771): Move to AppCompatSandboxingPolicy.
-        // Sandbox max bounds by setting it to the activity bounds, if activity is letterboxed, or
-        // has or will have mAppCompatDisplayInsets for size compat. Also forces an activity to be
-        // sandboxed or not depending upon the configuration settings.
-        if (providesMaxBounds()) {
-            mTmpBounds.set(resolvedConfig.windowConfiguration.getBounds());
-            if (mTmpBounds.isEmpty()) {
-                // When there is no override bounds, the activity will inherit the bounds from
-                // parent.
-                mTmpBounds.set(newParentConfiguration.windowConfiguration.getBounds());
+            // TODO(b/392069771): Move to AppCompatSandboxingPolicy.
+            // Sandbox max bounds by setting it to the activity bounds, if activity is letterboxed, or
+            // has or will have mAppCompatDisplayInsets for size compat. Also forces an activity to be
+            // sandboxed or not depending upon the configuration settings.
+            if (providesMaxBounds()) {
+                mTmpBounds.set(resolvedConfig.windowConfiguration.getBounds());
+                if (mTmpBounds.isEmpty()) {
+                    // When there is no override bounds, the activity will inherit the bounds from
+                    // parent.
+                    mTmpBounds.set(newParentConfiguration.windowConfiguration.getBounds());
+                }
+                if (DEBUG_CONFIGURATION) {
+                    ProtoLog.d(WM_DEBUG_CONFIGURATION, "Sandbox max bounds for uid %s to bounds %s. "
+                                    + "config to never sandbox = %s, "
+                                    + "config to always sandbox = %s, "
+                                    + "letterboxing from mismatch with parent bounds = %s, "
+                                    + "has mCompatDisplayInsets = %s, "
+                                    + "should create compatDisplayInsets = %s",
+                            getUid(),
+                            mTmpBounds,
+                            info.neverSandboxDisplayApis(getConstrainDisplayApisConfig()),
+                            info.alwaysSandboxDisplayApis(getConstrainDisplayApisConfig()),
+                            !matchParentBounds(),
+                            scmPolicy.hasAppCompatDisplayInsetsWithoutInheritance(),
+                            shouldCreateAppCompatDisplayInsets());
+                }
+                resolvedConfig.windowConfiguration.setMaxBounds(mTmpBounds);
             }
-            if (DEBUG_CONFIGURATION) {
-                ProtoLog.d(WM_DEBUG_CONFIGURATION, "Sandbox max bounds for uid %s to bounds %s. "
-                                + "config to never sandbox = %s, "
-                                + "config to always sandbox = %s, "
-                                + "letterboxing from mismatch with parent bounds = %s, "
-                                + "has mCompatDisplayInsets = %s, "
-                                + "should create compatDisplayInsets = %s",
-                        getUid(),
-                        mTmpBounds,
-                        info.neverSandboxDisplayApis(getConstrainDisplayApisConfig()),
-                        info.alwaysSandboxDisplayApis(getConstrainDisplayApisConfig()),
-                        !matchParentBounds(),
-                        scmPolicy.hasAppCompatDisplayInsetsWithoutInheritance(),
-                        shouldCreateAppCompatDisplayInsets());
-            }
-            resolvedConfig.windowConfiguration.setMaxBounds(mTmpBounds);
+
+            applySizeOverrideIfNeeded(
+                    mDisplayContent,
+                    info.applicationInfo,
+                    newParentConfiguration,
+                    resolvedConfig,
+                    mOptOutEdgeToEdge,
+                    hasFixedRotationTransform(),
+                    getAppCompatDisplayInsets() != null,
+                    task);
         }
-
-        applySizeOverrideIfNeeded(
-                mDisplayContent,
-                info.applicationInfo,
-                newParentConfiguration,
-                resolvedConfig,
-                mOptOutEdgeToEdge,
-                hasFixedRotationTransform(),
-                getAppCompatDisplayInsets() != null,
-                task);
         sandboxPolicy.resetTmpOverrides();
 
         logAppCompatState();
+    }
+
+    private boolean shouldApplyFreeformProportionalScaling(Configuration newParentConfiguration) {
+        if (!mWmService.mFreeformProportionalScaling || mDisplayContent == null || task == null
+                || !isActivityTypeStandardOrUndefined()) {
+            return false;
+        }
+        final boolean pkgEnabled = mWmService.isFreeformProportionalScalingForPackage(packageName)
+                || task.isFreeformProportionalScalingEnabled();
+        if (!pkgEnabled) {
+            return false;
+        }
+        if (newParentConfiguration.windowConfiguration.getWindowingMode()
+                != WINDOWING_MODE_FREEFORM) {
+            return false;
+        }
+        final Rect parentBounds = newParentConfiguration.windowConfiguration.getBounds();
+        return parentBounds != null && !parentBounds.isEmpty()
+                && mDisplayContent.mBaseDisplayWidth > 0 && mDisplayContent.mBaseDisplayHeight > 0;
     }
 
     /**

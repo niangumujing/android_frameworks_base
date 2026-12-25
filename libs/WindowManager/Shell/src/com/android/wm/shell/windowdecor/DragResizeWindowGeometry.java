@@ -156,7 +156,8 @@ public final class DragResizeWindowGeometry {
      * Whether resizing a window from the edge is permitted based on the motion event.
      */
     public static boolean isEdgeResizePermitted(@NonNull MotionEvent e) {
-        return e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
+        return isEventFromTouchscreen(e)
+                || e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
                 || e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
                 // Touchpad input
                 || (e.isFromSource(SOURCE_MOUSE)
@@ -207,7 +208,7 @@ public final class DragResizeWindowGeometry {
         if (x > mTaskSize.getWidth() - mTaskCornerRadius) {
             ctrlType |= CTRL_TYPE_RIGHT;
         }
-        if (y < mTaskCornerRadius) {
+        if (y < mTaskCornerRadius && mDisabledEdge != DisabledEdge.TOP) {
             ctrlType |= CTRL_TYPE_TOP;
         }
         if (y > mTaskSize.getHeight() - mTaskCornerRadius) {
@@ -220,7 +221,9 @@ public final class DragResizeWindowGeometry {
             return checkDistanceFromCenter(ctrlType, x, y);
         }
         // Allow a small resize handle inside the task bounds defined by the edge inset.
-        return (x <= mResizeHandleEdgeInset || y <= mResizeHandleEdgeInset
+        final boolean onTopEdge = mDisabledEdge != DisabledEdge.TOP
+                && y <= mResizeHandleEdgeInset;
+        return (x <= mResizeHandleEdgeInset || onTopEdge
                 || x >= mTaskSize.getWidth() - mResizeHandleEdgeInset
                 || y >= mTaskSize.getHeight() - mResizeHandleEdgeInset)
                 ? ctrlType : CTRL_TYPE_UNDEFINED;
@@ -470,7 +473,9 @@ public final class DragResizeWindowGeometry {
             if (mDisabledEdge != DisabledEdge.LEFT) {
                 region.union(mLeftEdgeBounds);
             }
-            region.union(mTopEdgeBounds);
+            if (mDisabledEdge != DisabledEdge.TOP) {
+                region.union(mTopEdgeBounds);
+            }
             region.union(mBottomEdgeBounds);
         }
 
@@ -509,6 +514,7 @@ public final class DragResizeWindowGeometry {
     public enum DisabledEdge {
         LEFT,
         RIGHT,
+        TOP,
         NONE
     }
 }

@@ -132,6 +132,7 @@ class PhoneStatusBarViewControllerTest(flags: FlagsParameterization) : SysuiTest
         ShadeExpansionTargetDisplayInteractor
     @Mock private lateinit var shadeDisplayRepository: ShadeDisplaysRepository
     @Mock private lateinit var statusBarWindowControllerStore: StatusBarWindowControllerStore
+    @Mock private lateinit var freeformSidebarController: FreeformSidebarController
     private lateinit var statusBarWindowStateController: StatusBarWindowStateController
     private lateinit var view: PhoneStatusBarView
     private lateinit var controller: PhoneStatusBarViewController
@@ -847,6 +848,7 @@ class PhoneStatusBarViewControllerTest(flags: FlagsParameterization) : SysuiTest
                 shadeExpansionTargetDisplayInteractor,
                 { shadeDisplayRepository },
                 statusBarWindowControllerStore,
+                freeformSidebarController,
             )
             .create(view)
             .also { it.init() }

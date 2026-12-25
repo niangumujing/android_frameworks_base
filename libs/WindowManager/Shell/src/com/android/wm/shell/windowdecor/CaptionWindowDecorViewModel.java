@@ -503,7 +503,7 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
                             0 /* ctrlType */, e.getDisplayId(), e.getRawX(0), e.getRawY(0),
                             getInputMethodFromMotionEvent(e));
                     mIsDragging = false;
-                    return false;
+                    return true;
                 }
                 case MotionEvent.ACTION_MOVE: {
                     if (e.findPointerIndex(mDragPointerId) == -1) {
@@ -511,7 +511,10 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
                     }
                     final WindowDecorationWrapper decoration = mWindowDecorByTaskId.get(mTaskId);
                     // If a decor's resize drag zone is active, don't also try to reposition it.
-                    if (decoration.isHandlingDragResize()) break;
+                    if (decoration == null || decoration.isHandlingDragResize()) break;
+                    if (decoration.isHandleMenuOpen()) {
+                        decoration.closeHandleMenu();
+                    }
                     final int dragPointerIdx = e.findPointerIndex(mDragPointerId);
                     mDragPositioningCallback.onDragPositioningMove(
                             e.getDisplayId(),
@@ -525,19 +528,34 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
                         mDragPointerId = e.getPointerId(0);
                     }
                     final int dragPointerIdx = e.findPointerIndex(mDragPointerId);
-                    final Rect newTaskBounds = mDragPositioningCallback.onDragPositioningEnd(
-                            e.getDisplayId(),
-                            e.getRawX(dragPointerIdx), e.getRawY(dragPointerIdx));
-                    DragPositioningCallbackUtility.snapTaskBoundsIfNecessary(newTaskBounds,
-                            mWindowDecorByTaskId.get(mTaskId).getValidDragArea());
-                    if (newTaskBounds != taskInfo.configuration.windowConfiguration.getBounds()) {
-                        final WindowContainerTransaction wct = new WindowContainerTransaction();
-                        wct.setBounds(taskInfo.token, newTaskBounds);
-                        mTransitions.startTransition(TRANSIT_CHANGE, wct, null);
-                    }
                     final boolean wasDragging = mIsDragging;
                     mIsDragging = false;
-                    return wasDragging;
+                    final WindowDecorationWrapper decoration = mWindowDecorByTaskId.get(mTaskId);
+                    if (wasDragging) {
+                        final Rect newTaskBounds = mDragPositioningCallback.onDragPositioningEnd(
+                                e.getDisplayId(),
+                                e.getRawX(dragPointerIdx), e.getRawY(dragPointerIdx));
+                        if (decoration != null) {
+                            DragPositioningCallbackUtility.snapTaskBoundsIfNecessary(newTaskBounds,
+                                    decoration.getValidDragArea());
+                        }
+                        if (!newTaskBounds.equals(
+                                taskInfo.configuration.windowConfiguration.getBounds())) {
+                            final WindowContainerTransaction wct =
+                                    new WindowContainerTransaction();
+                            wct.setBounds(taskInfo.token, newTaskBounds);
+                            mTransitions.startTransition(TRANSIT_CHANGE, wct, null);
+                        } else if (decoration != null) {
+                            final SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+                            t.setPosition(decoration.getTaskSurface(),
+                                    newTaskBounds.left, newTaskBounds.top);
+                            t.apply();
+                        }
+                    } else if (e.getActionMasked() == MotionEvent.ACTION_UP
+                            && decoration != null && decoration.isDotHandleEnabled()) {
+                        decoration.toggleHandleMenu();
+                    }
+                    return true;
                 }
             }
             return true;
