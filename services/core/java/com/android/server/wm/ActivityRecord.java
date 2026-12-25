@@ -3469,8 +3469,10 @@ final class ActivityRecord extends WindowToken {
                 : INVALID_DISPLAY;
         if (currentFocusedApp != null && currentFocusedApp.task == task
                 && topFocusedDisplayId == mDisplayContent.getDisplayId()) {
+            final boolean isTaskAlwaysOnTop = task.isAlwaysOnTop();
             final Task topFocusableTask = mDisplayContent.getTask(
-                    (t) -> t.isLeafTask() && t.isFocusable() && !t.inPinnedWindowingMode(),
+                    (t) -> t.isLeafTask() && t.isFocusable() && !t.inPinnedWindowingMode()
+                            && (isTaskAlwaysOnTop || !t.isAlwaysOnTop()),
                     true /*  traverseTopToBottom */);
             if (task == topFocusableTask) {
                 if (currentFocusedApp == this) {

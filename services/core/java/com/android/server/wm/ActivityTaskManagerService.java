@@ -2225,8 +2225,16 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
             synchronized (mGlobalLock) {
                 final DisplayContent dc = mRootWindowContainer.getDisplayContent(displayId);
                 if (dc == null) return;
-                final Task task = dc.getTask((t) -> t.isLeafTask() && t.isTopActivityFocusable(),
-                        true /*  traverseTopToBottom */);
+                // Prefer focusing the top non-always-on-top task (e.g. Recents/Home during a
+                // recents transition) so an always-on-top freeform floating window does not
+                // steal focus back and cancel the recents animation.
+                Task task = dc.getTask(
+                        (t) -> t.isLeafTask() && t.isTopActivityFocusable() && !t.isAlwaysOnTop(),
+                        true /* traverseTopToBottom */);
+                if (task == null) {
+                    task = dc.getTask((t) -> t.isLeafTask() && t.isTopActivityFocusable(),
+                            true /* traverseTopToBottom */);
+                }
                 if (task == null) return;
                 setFocusedTask(task.mTaskId, null /* touchedActivity */);
             }
