@@ -277,6 +277,11 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
     private void addChildTask(Task task, int position) {
         if (DEBUG_ROOT_TASK) Slog.d(TAG_WM, "Set task=" + task + " on taskDisplayArea=" + this);
 
+        if (mWmService.mFreeformProportionalScaling && task.isRootTask()
+                && task.inFreeformWindowingMode() && !task.isAlwaysOnTopWhenVisible()) {
+            task.setAlwaysOnTopOnly(true);
+        }
+
         position = findPositionForRootTask(position, task, true /* adding */);
 
         super.addChild(task, position);
@@ -345,6 +350,15 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
     private void positionChildTaskAt(int position, Task child, boolean includingParents) {
         final boolean moveToTop = position >= getChildCount() - 1;
         final boolean moveToBottom = position <= 0;
+
+        if (mWmService.mFreeformProportionalScaling && child.isRootTask()
+                && child.inFreeformWindowingMode()) {
+            if (moveToTop && !child.isAlwaysOnTopWhenVisible()) {
+                child.setAlwaysOnTopOnly(true);
+            } else if (moveToBottom && child.isAlwaysOnTop()) {
+                child.setAlwaysOnTopOnly(false);
+            }
+        }
 
         final int oldPosition = mChildren.indexOf(child);
         if (child.isAlwaysOnTop() && !moveToTop) {

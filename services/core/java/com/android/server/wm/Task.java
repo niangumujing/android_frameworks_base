@@ -2349,6 +2349,13 @@ class Task extends TaskFragment {
 
         if (prevWindowingMode != getWindowingMode()) {
             taskDisplayArea.onRootTaskWindowingModeChanged(this);
+            if (mWmService.mFreeformProportionalScaling) {
+                if (getWindowingMode() == WINDOWING_MODE_FREEFORM) {
+                    setAlwaysOnTopOnly(true);
+                } else if (prevWindowingMode == WINDOWING_MODE_FREEFORM) {
+                    setAlwaysOnTopOnly(false);
+                }
+            }
         }
 
         if (!isOrganized() && !getRequestedOverrideBounds().isEmpty() && mDisplayContent != null) {
@@ -6587,6 +6594,15 @@ class Task extends TaskFragment {
                 task.setForceShowForAllUsers(false);
             }
         }
+    }
+
+    void setAlwaysOnTopOnly(boolean alwaysOnTop) {
+        if (super.isAlwaysOnTop() == alwaysOnTop) {
+            return;
+        }
+        getRequestedOverrideConfiguration().windowConfiguration.setAlwaysOnTop(alwaysOnTop);
+        getResolvedOverrideConfiguration().windowConfiguration.setAlwaysOnTop(alwaysOnTop);
+        getConfiguration().windowConfiguration.setAlwaysOnTop(alwaysOnTop);
     }
 
     public void setAlwaysOnTop(boolean alwaysOnTop) {
