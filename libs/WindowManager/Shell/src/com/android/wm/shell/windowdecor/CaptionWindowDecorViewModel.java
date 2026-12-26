@@ -38,6 +38,7 @@ import android.os.Handler;
 import android.os.RemoteException;
 import android.os.UserHandle;
 import android.provider.Settings;
+import android.util.ArraySet;
 import android.util.Log;
 import android.util.SparseArray;
 import android.view.Choreographer;
@@ -110,6 +111,7 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
     private boolean mShouldPilferCaptionEvents;
 
     private final SparseArray<WindowDecorationWrapper> mWindowDecorByTaskId = new SparseArray<>();
+    private final ArraySet<Integer> mPendingFullscreenResetTaskIds = new ArraySet<>();
 
     private final ISystemGestureExclusionListener mGestureExclusionListener =
             new ISystemGestureExclusionListener.Stub() {
@@ -215,15 +217,7 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
 
         if (!shouldShowWindowDecor(taskInfo)) {
             if (taskInfo.getWindowingMode() == WINDOWING_MODE_FULLSCREEN) {
-                final SurfaceControl taskSurface = decoration.getTaskSurface();
-                if (taskSurface != null && taskSurface.isValid()) {
-                    final SurfaceControl.Transaction t = new SurfaceControl.Transaction();
-                    t.setCornerRadius(taskSurface, 0f)
-                            .setShadowRadius(taskSurface, 0f)
-                            .setWindowCrop(taskSurface, null)
-                            .setPosition(taskSurface, 0, 0)
-                            .apply();
-                }
+                mPendingFullscreenResetTaskIds.add(taskInfo.taskId);
             }
             destroyWindowDecoration(taskInfo);
             return;
@@ -241,6 +235,7 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
         // its info still exists in the task organizer is one way to disambiguate.
         final boolean closed = mTaskOrganizer.getRunningTaskInfo(taskInfo.taskId) == null;
         if (closed) {
+            mPendingFullscreenResetTaskIds.remove(taskInfo.taskId);
             // Destroying the window decoration is usually handled when a TRANSIT_CLOSE transition
             // changes happen, but there are certain cases in which closing tasks aren't included
             // in transitions, such as when a non-visible task is closed. See b/296921167.
@@ -258,15 +253,20 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
         final WindowDecorationWrapper decoration = mWindowDecorByTaskId.get(taskInfo.taskId);
 
         if (!shouldShowWindowDecor(taskInfo)) {
+            final boolean hadDecoration =
+                    decoration != null || mPendingFullscreenResetTaskIds.remove(taskInfo.taskId);
             if (decoration != null) {
                 destroyWindowDecoration(taskInfo);
-                if (taskInfo.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
-                        && taskSurface != null && taskSurface.isValid()) {
-                    finishT.setCornerRadius(taskSurface, 0f)
-                            .setShadowRadius(taskSurface, 0f)
-                            .setWindowCrop(taskSurface, null)
-                            .setPosition(taskSurface, 0, 0);
-                }
+            }
+            if (hadDecoration && taskInfo.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
+                    && taskSurface != null && taskSurface.isValid()) {
+                startT.setCornerRadius(taskSurface, 0f)
+                        .setShadowRadius(taskSurface, 0f)
+                        .setWindowCrop(taskSurface, null);
+                finishT.setCornerRadius(taskSurface, 0f)
+                        .setShadowRadius(taskSurface, 0f)
+                        .setWindowCrop(taskSurface, null)
+                        .setPosition(taskSurface, 0, 0);
             }
             return;
         }

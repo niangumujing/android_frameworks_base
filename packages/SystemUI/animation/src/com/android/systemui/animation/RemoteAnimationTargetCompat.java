@@ -16,9 +16,13 @@
 
 package com.android.systemui.animation;
 
+import android.app.ActivityManager;
+import android.app.WindowConfiguration;
+import android.graphics.Rect;
 import android.util.ArrayMap;
 import android.view.RemoteAnimationTarget;
 import android.view.SurfaceControl;
+import android.view.WindowManager;
 import android.window.TransitionInfo;
 import android.window.TransitionInfo.Change;
 
@@ -77,10 +81,67 @@ public class RemoteAnimationTargetCompat {
             TransitionInfo.Change change = info.getChanges().get(i);
             if (TransitionUtil.isStationary(change)) continue;
             if (filter.test(change)) {
-                out.add(TransitionUtil.newTarget(
-                        change, info.getChanges().size() - i, info, t, leashMap));
+                RemoteAnimationTarget target = TransitionUtil.newTarget(
+                        change, info.getChanges().size() - i, info, t, leashMap);
+                if (isFreeformToFullscreenLaunch(info, change)) {
+                    final Rect endBounds = change.getEndAbsBounds();
+                    final int rootIdx = TransitionUtil.rootIndexFor(change, info);
+                    t.setPosition(target.leash,
+                            endBounds.left - info.getRoot(rootIdx).getOffset().x,
+                            endBounds.top - info.getRoot(rootIdx).getOffset().y);
+                    t.setAlpha(target.leash, 0f);
+                    final RemoteAnimationTarget openingTarget = new RemoteAnimationTarget(
+                            target.taskId,
+                            RemoteAnimationTarget.MODE_OPENING,
+                            target.leash,
+                            target.isTranslucent,
+                            target.clipRect,
+                            target.contentInsets,
+                            target.prefixOrderIndex,
+                            target.position,
+                            target.localBounds,
+                            target.screenSpaceBounds,
+                            target.windowConfiguration,
+                            target.isNotInRecents,
+                            target.startLeash,
+                            new Rect(endBounds),
+                            target.taskInfo,
+                            target.allowEnterPip,
+                            target.windowType);
+                    openingTarget.setWillShowImeOnTarget(
+                            (change.getFlags() & TransitionInfo.FLAG_WILL_IME_SHOWN) != 0);
+                    openingTarget.setRotationChange(
+                            change.getEndRotation() - change.getStartRotation());
+                    openingTarget.backgroundColor = target.backgroundColor;
+                    target = openingTarget;
+                }
+                out.add(target);
             }
         }
         return out.toArray(new RemoteAnimationTarget[out.size()]);
+    }
+
+    /**
+     * When a visible freeform floating window is launched into fullscreen (e.g. tapped from
+     * Recents), WM Core reports its change mode as {@link WindowManager#TRANSIT_CHANGE} because it
+     * stayed visible. Treat it as {@link RemoteAnimationTarget#MODE_OPENING} with fullscreen
+     * startBounds so Launcher's launch animator smoothly zooms it from the card instead of leaving
+     * its leash frozen at the old freeform offset.
+     */
+    private static boolean isFreeformToFullscreenLaunch(
+            TransitionInfo info, TransitionInfo.Change change) {
+        if (!TransitionUtil.isOpeningType(info.getType())) {
+            return false;
+        }
+        if (change.getMode() != WindowManager.TRANSIT_CHANGE) {
+            return false;
+        }
+        final ActivityManager.RunningTaskInfo taskInfo = change.getTaskInfo();
+        if (taskInfo == null
+                || taskInfo.getActivityType() != WindowConfiguration.ACTIVITY_TYPE_STANDARD) {
+            return false;
+        }
+        return taskInfo.getWindowingMode() == WindowConfiguration.WINDOWING_MODE_FULLSCREEN
+                && !change.getStartAbsBounds().equals(change.getEndAbsBounds());
     }
 }
