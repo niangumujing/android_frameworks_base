@@ -15,17 +15,17 @@
         android:id="@+id/freeform_panel_scrim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#4D040610" />
+        android:background="#00000000" />
 
     <LinearLayout
         android:id="@+id/freeform_panel_card"
-        android:layout_width="312dp"
+        android:layout_width="320dp"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
         android:background="@drawable/bg_freeform_panel_card"
         android:clickable="true"
         android:clipToOutline="true"
-        android:elevation="16dp"
+        android:elevation="12dp"
         android:orientation="vertical">
 
         <LinearLayout
@@ -33,10 +33,10 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="16dp"
-            android:paddingTop="14dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="8dp">
+            android:paddingStart="18dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp">
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -51,7 +51,7 @@
                     android:fontFamily="sans-serif-medium"
                     android:singleLine="true"
                     android:text="@string/udon_freeform_panel_title"
-                    android:textColor="#FFF4F6FF"
+                    android:textColor="@color/materialColorOnSurface"
                     android:textSize="15sp" />
 
                 <TextView
@@ -61,8 +61,8 @@
                     android:layout_marginTop="2dp"
                     android:singleLine="true"
                     android:text="@string/udon_freeform_panel_hint"
-                    android:textColor="#FF9FAAC6"
-                    android:textSize="11sp" />
+                    android:textColor="@color/materialColorOnSurfaceVariant"
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <TextView
@@ -70,17 +70,17 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:background="@drawable/bg_freeform_pill_button"
+                android:background="@drawable/bg_freeform_primary_pill_button"
                 android:fontFamily="sans-serif-medium"
                 android:gravity="center"
-                android:minHeight="30dp"
-                android:paddingStart="12dp"
+                android:minHeight="32dp"
+                android:paddingStart="14dp"
                 android:paddingTop="5dp"
-                android:paddingEnd="12dp"
+                android:paddingEnd="14dp"
                 android:paddingBottom="5dp"
                 android:singleLine="true"
                 android:text="@string/udon_freeform_panel_float_current"
-                android:textColor="#FFEEF4FF"
+                android:textColor="@color/materialColorOnPrimary"
                 android:textSize="12sp"
                 android:visibility="gone" />
         </LinearLayout>
@@ -88,7 +88,11 @@
         <FrameLayout
             android:id="@+id/freeform_grid_container"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/bg_freeform_grid_card"
+            android:clipToOutline="true">
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/freeform_apps_recycler"
@@ -97,10 +101,10 @@
                 android:clipToPadding="false"
                 android:fadeScrollbars="true"
                 android:overScrollMode="ifContentScrolls"
-                android:paddingStart="10dp"
-                android:paddingTop="4dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="8dp"
+                android:paddingStart="6dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="6dp"
                 android:scrollbars="vertical" />
 
             <TextView
@@ -110,32 +114,25 @@
                 android:gravity="center"
                 android:padding="24dp"
                 android:text="@string/udon_freeform_panel_empty"
-                android:textColor="#FF9FAAC6"
+                android:textColor="@color/materialColorOnSurfaceVariant"
                 android:textSize="13sp"
                 android:visibility="gone" />
         </FrameLayout>
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1px"
-            android:layout_marginStart="14dp"
-            android:layout_marginEnd="14dp"
-            android:background="#26CDC6FF" />
-
         <TextView
             android:id="@+id/freeform_toggle_all_btn"
             android:layout_width="match_parent"
-            android:layout_height="38dp"
-            android:layout_marginStart="12dp"
-            android:layout_marginTop="10dp"
-            android:layout_marginEnd="12dp"
-            android:layout_marginBottom="12dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="10dp"
+            android:layout_marginBottom="10dp"
             android:background="@drawable/bg_freeform_pill_button"
             android:fontFamily="sans-serif-medium"
             android:gravity="center"
             android:singleLine="true"
             android:text="@string/udon_freeform_panel_show_all"
-            android:textColor="#FFEEF4FF"
+            android:textColor="@color/materialColorOnSurface"
             android:textSize="13sp" />
     </LinearLayout>
 </FrameLayout>

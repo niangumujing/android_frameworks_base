@@ -34,7 +34,9 @@ import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
@@ -63,6 +65,7 @@ import com.android.app.displaylib.PerDisplayRepository
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.internal.policy.SystemBarUtils
 import com.android.systemui.broadcast.BroadcastDispatcher
+import com.android.systemui.common.shared.colors.SurfaceEffectColors
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.dagger.qualifiers.Main
@@ -70,6 +73,7 @@ import com.android.systemui.display.dagger.SystemUIDisplaySubcomponent
 import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.res.R
 import com.android.systemui.settings.UserTracker
+import com.android.systemui.shade.ui.ShadeColors
 import com.android.systemui.statusbar.StatusBarState
 import com.android.systemui.statusbar.policy.ConfigurationController
 import com.android.systemui.statusbar.policy.KeyguardStateController
@@ -151,6 +155,7 @@ constructor(
     private var cardView: ViewGroup? = null
     private var titleView: TextView? = null
     private var floatCurrentBtn: TextView? = null
+    private var gridContainerView: View? = null
     private var recyclerView: RecyclerView? = null
     private var emptyView: TextView? = null
     private var toggleAllBtn: TextView? = null
@@ -211,6 +216,18 @@ constructor(
     private val configListener =
         object : ConfigurationController.ConfigurationListener {
             override fun onConfigChanged(newConfig: Configuration?) {
+                if (isShowing) {
+                    dismissPanel(animate = false)
+                }
+            }
+
+            override fun onThemeChanged() {
+                if (isShowing) {
+                    dismissPanel(animate = false)
+                }
+            }
+
+            override fun onUiModeChanged() {
                 if (isShowing) {
                     dismissPanel(animate = false)
                 }
@@ -486,9 +503,16 @@ constructor(
         val card = inflated.requireViewById<ViewGroup>(R.id.freeform_panel_card)
         val headerTitle = inflated.requireViewById<TextView>(R.id.freeform_panel_title)
         val floatBtn = inflated.requireViewById<TextView>(R.id.freeform_float_current_btn)
+        val gridContainer = inflated.requireViewById<View>(R.id.freeform_grid_container)
         val recycler = inflated.requireViewById<RecyclerView>(R.id.freeform_apps_recycler)
         val empty = inflated.requireViewById<TextView>(R.id.freeform_empty_text)
         val toggleBtn = inflated.requireViewById<TextView>(R.id.freeform_toggle_all_btn)
+
+        scrim.setBackgroundColor(ShadeColors.shadePanelScrimBehind(context))
+        val cardCornerRadiusPx =
+            context.resources.getDimensionPixelSize(R.dimen.notification_scrim_corner_radius)
+        val cardBlurRadiusPx =
+            context.resources.getDimensionPixelSize(R.dimen.max_shade_window_blur_radius)
 
         // Position top-right dropdown card cleanly below the status bar.
         val metricsBounds = windowManager.currentWindowMetrics.bounds
@@ -527,14 +551,15 @@ constructor(
                     crossWindowBlurEnabled = windowManager.isCrossWindowBlurEnabled
                     windowManager.addCrossWindowBlurEnabledListener(blurEnabledListener)
                     blurDrawable = v.viewRootImpl?.createBackgroundBlurDrawable()?.apply {
-                        setCornerRadius(dpToPx(CARD_CORNER_RADIUS_DP).toFloat())
-                        setBlurRadius(dpToPx(CARD_BLUR_RADIUS_DP))
+                        setCornerRadius(cardCornerRadiusPx.toFloat())
+                        setBlurRadius(if (crossWindowBlurEnabled) cardBlurRadiusPx else 0)
                     }
                     applyCardGlassBackground()
                 }
 
                 override fun onViewDetachedFromWindow(v: View) {
                     windowManager.removeCrossWindowBlurEnabledListener(blurEnabledListener)
+                    blurDrawable?.setBlurRadius(0)
                     blurDrawable = null
                 }
             }
@@ -562,12 +587,17 @@ constructor(
         cardView = card
         titleView = headerTitle
         floatCurrentBtn = floatBtn
+        gridContainerView = gridContainer
         recyclerView = recycler
         emptyView = empty
         toggleAllBtn = toggleBtn
         adapter = gridAdapter
         isShowing = true
         isDismissing = false
+
+        // Initialize frosted shade colors before attaching so there is no unstyled first frame.
+        crossWindowBlurEnabled = windowManager.isCrossWindowBlurEnabled
+        applyCardGlassBackground()
 
         // Prepare top-right dropdown unfurl animation.
         scrim.alpha = 0f
@@ -613,14 +643,48 @@ constructor(
     private fun applyCardGlassBackground() {
         val card = cardView ?: return
         val blur = blurDrawable
-        if (crossWindowBlurEnabled && blur != null) {
-            val glassOverlay = context.getDrawable(R.drawable.bg_freeform_panel_card)
-            if (glassOverlay != null) {
-                card.background = LayerDrawable(arrayOf(blur, glassOverlay))
-                return
+        val cardBlurRadiusPx =
+            context.resources.getDimensionPixelSize(R.dimen.max_shade_window_blur_radius)
+        val panelColor =
+            ShadeColors.shadePanel(context, crossWindowBlurEnabled, /* withScrim= */ true)
+        val panelOverlay =
+            (context.getDrawable(R.drawable.bg_freeform_panel_card)?.mutate() as? GradientDrawable)
+                ?.apply { setColor(panelColor) }
+
+        if (crossWindowBlurEnabled && blur != null && panelOverlay != null) {
+            blur.setBlurRadius(cardBlurRadiusPx)
+            card.background = LayerDrawable(arrayOf(blur, panelOverlay))
+        } else {
+            blur?.setBlurRadius(0)
+            if (panelOverlay != null) {
+                card.background = panelOverlay
+            } else {
+                card.setBackgroundColor(panelColor)
             }
         }
-        card.setBackgroundResource(R.drawable.bg_freeform_panel_card_opaque)
+
+        val surfaceCardColor =
+            if (crossWindowBlurEnabled) {
+                SurfaceEffectColors.surfaceEffect1(context)
+            } else {
+                context.getColor(com.android.internal.R.color.materialColorSurfaceContainer)
+            }
+
+        gridContainerView?.let { container ->
+            (container.background?.mutate() as? GradientDrawable)?.let { bg ->
+                bg.setColor(surfaceCardColor)
+                container.background = bg
+            }
+        }
+
+        toggleAllBtn?.let { btn ->
+            val ripple = btn.background?.mutate() as? RippleDrawable
+            val bg = ripple?.findDrawableByLayerId(android.R.id.background) as? GradientDrawable
+            if (ripple != null && bg != null) {
+                bg.setColor(surfaceCardColor)
+                btn.background = ripple
+            }
+        }
     }
 
     private fun removeOverlayImmediately() {
@@ -630,6 +694,7 @@ constructor(
         cardView = null
         titleView = null
         floatCurrentBtn = null
+        gridContainerView = null
         recyclerView = null
         emptyView = null
         toggleAllBtn = null
@@ -1078,9 +1143,7 @@ constructor(
         private const val VERTICAL_DOMINANCE_RATIO = 1.35f
 
         private const val GRID_SPAN_COUNT = 4
-        private const val CARD_WIDTH_DP = 312f
-        private const val CARD_CORNER_RADIUS_DP = 24f
-        private const val CARD_BLUR_RADIUS_DP = 28f
+        private const val CARD_WIDTH_DP = 320f
         private const val APP_ROW_HEIGHT_DP = 82f
         private const val RECENT_MAX_HEIGHT_DP = 264f
         private const val ALL_APPS_MAX_HEIGHT_DP = 416f
