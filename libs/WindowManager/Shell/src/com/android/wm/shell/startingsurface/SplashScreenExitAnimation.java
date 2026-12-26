@@ -69,6 +69,7 @@ public class SplashScreenExitAnimation implements Animator.AnimatorListener {
         }
 
         View iconView = view.getIconView();
+        final boolean isUdonChibiExit = view.hasUdonChibiSplash();
 
         // If the icon and the background are invisible, don't animate it
         if (iconView == null || iconView.getLayoutParams().width == 0
@@ -77,6 +78,16 @@ public class SplashScreenExitAnimation implements Animator.AnimatorListener {
             mIconStartAlpha = 0;
             mBrandingStartAlpha = 0;
             mAppRevealDelay = 0;
+            mAppRevealDuration = context.getResources().getInteger(
+                    R.integer.starting_window_app_reveal_anim_duration);
+        } else if (isUdonChibiExit) {
+            iconView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            final View brandingView = view.getBrandingView();
+            mBrandingStartAlpha = brandingView != null ? brandingView.getAlpha() : 0;
+            mAppRevealDelay = 195;
+            mAppRevealDuration = 185;
+            mIconFadeOutDuration = mAppRevealDuration;
+            mIconStartAlpha = 1f;
         } else {
             iconView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             // The branding view could only exists when the icon is present.
@@ -91,9 +102,9 @@ public class SplashScreenExitAnimation implements Animator.AnimatorListener {
             mAppRevealDelay = context.getResources().getInteger(
                     R.integer.starting_window_app_reveal_anim_delay);
             mIconStartAlpha = iconView.getAlpha();
+            mAppRevealDuration = context.getResources().getInteger(
+                    R.integer.starting_window_app_reveal_anim_duration);
         }
-        mAppRevealDuration = context.getResources().getInteger(
-                R.integer.starting_window_app_reveal_anim_duration);
         mAnimationType = context.getResources().getInteger(
                 R.integer.starting_window_exit_animation_type);
         mAnimationDuration = Math.max(mIconFadeOutDuration, mAppRevealDelay + mAppRevealDuration);

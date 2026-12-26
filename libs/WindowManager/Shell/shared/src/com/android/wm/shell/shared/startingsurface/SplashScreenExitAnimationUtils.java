@@ -59,6 +59,8 @@ public class SplashScreenExitAnimationUtils {
     private static final String TAG = "SplashScreenExitAnimationUtils";
 
     private static final Interpolator ICON_INTERPOLATOR = new PathInterpolator(0.15f, 0f, 1f, 1f);
+    private static final Interpolator UDON_TOSS_INTERPOLATOR =
+            new PathInterpolator(0.18f, 0.90f, 0.28f, 1f);
     private static final Interpolator MASK_RADIUS_INTERPOLATOR =
             new PathInterpolator(0f, 0f, 0.4f, 1f);
     private static final Interpolator SHIFT_UP_INTERPOLATOR = new PathInterpolator(0f, 0f, 0f, 1f);
@@ -136,10 +138,22 @@ public class SplashScreenExitAnimationUtils {
             int appRevealDelay, int appRevealDuration, Animator.AnimatorListener animatorListener,
             float roundedCornerRadius) {
         // reveal app
+        final SplashScreenView udonSplashView = splashScreenView instanceof SplashScreenView
+                ? (SplashScreenView) splashScreenView : null;
+        final boolean isUdonChibiExit = udonSplashView != null
+                && udonSplashView.hasUdonChibiSplash();
+        final float[] udonTossOrigin = new float[2];
+        if (isUdonChibiExit) {
+            udonSplashView.prepareUdonExitToss(udonTossOrigin);
+        }
+        final float density = splashScreenView.getResources().getDisplayMetrics().density;
+        final float udonArcLiftPx = 18f * density;
+
         final float transparentRatio = 0.8f;
         final int globalHeight = splashScreenView.getHeight();
-        final int verticalCircleCenter = 0;
-        final int finalVerticalLength = globalHeight - verticalCircleCenter;
+        final int verticalCircleCenter = isUdonChibiExit ? (globalHeight / 2) : 0;
+        final int finalVerticalLength = Math.max(verticalCircleCenter,
+                globalHeight - verticalCircleCenter);
         final int halfWidth = splashScreenView.getWidth() / 2;
         final int endRadius = (int) (0.5 + (1f / transparentRatio * (int)
                 Math.sqrt(finalVerticalLength * finalVerticalLength + halfWidth * halfWidth)));
@@ -196,25 +210,41 @@ public class SplashScreenExitAnimationUtils {
         animator.addUpdateListener(animation -> {
             float linearProgress = (float) animation.getAnimatedValue();
 
-            // Fade out progress
-            final float iconProgress =
-                    ICON_INTERPOLATOR.getInterpolation(getProgress(
-                            linearProgress, 0 /* delay */, iconFadeOutDuration, animationDuration));
-            View iconView = null;
-            View brandingView = null;
-            if (splashScreenView instanceof SplashScreenView) {
-                iconView = ((SplashScreenView) splashScreenView).getIconView();
-                brandingView = ((SplashScreenView) splashScreenView).getBrandingView();
-            }
-            if (iconView != null) {
-                iconView.setAlpha(iconStartAlpha * (1 - iconProgress));
-            }
-            if (brandingView != null) {
-                brandingView.setAlpha(brandingStartAlpha * (1 - iconProgress));
-            }
-
             final float revealLinearProgress = getProgress(linearProgress, appRevealDelay,
                     appRevealDuration, animationDuration);
+
+            if (isUdonChibiExit) {
+                final View iconView = udonSplashView.getIconView();
+                final View brandingView = udonSplashView.getBrandingView();
+                final float tossProgress = getProgress(linearProgress, 0 /* delay */,
+                        Math.max(1, appRevealDelay), animationDuration);
+                if (iconView != null) {
+                    applyUdonIconToss(iconView, udonTossOrigin, udonArcLiftPx,
+                            tossProgress, revealLinearProgress);
+                }
+                if (brandingView != null) {
+                    brandingView.setAlpha(brandingStartAlpha * (1f - revealLinearProgress));
+                }
+                udonSplashView.updateUdonExitToss(tossProgress, revealLinearProgress);
+            } else {
+                // Fade out progress
+                final float iconProgress =
+                        ICON_INTERPOLATOR.getInterpolation(getProgress(
+                                linearProgress, 0 /* delay */, iconFadeOutDuration,
+                                animationDuration));
+                View iconView = null;
+                View brandingView = null;
+                if (splashScreenView instanceof SplashScreenView) {
+                    iconView = ((SplashScreenView) splashScreenView).getIconView();
+                    brandingView = ((SplashScreenView) splashScreenView).getBrandingView();
+                }
+                if (iconView != null) {
+                    iconView.setAlpha(iconStartAlpha * (1 - iconProgress));
+                }
+                if (brandingView != null) {
+                    brandingView.setAlpha(brandingStartAlpha * (1 - iconProgress));
+                }
+            }
 
             radialVanishAnimation.onAnimationProgress(revealLinearProgress);
 
@@ -223,6 +253,40 @@ public class SplashScreenExitAnimationUtils {
             }
         });
         return animator;
+    }
+
+    private static void applyUdonIconToss(View iconView, float[] tossOrigin, float arcLiftPx,
+            float tossProgress, float revealLinearProgress) {
+        final float iconCenterX = iconView.getLeft() + iconView.getWidth() * 0.5f;
+        final float iconCenterY = iconView.getTop() + iconView.getHeight() * 0.5f;
+        final float startDx = tossOrigin[0] - iconCenterX;
+        final float startDy = tossOrigin[1] - iconCenterY;
+
+        final float t = UDON_TOSS_INTERPOLATOR.getInterpolation(tossProgress);
+        final float dx = startDx * (1f - t);
+        final float dy = startDy * (1f - t)
+                - arcLiftPx * 4f * tossProgress * (1f - tossProgress);
+
+        iconView.setTranslationX(dx);
+        iconView.setTranslationY(dy);
+        iconView.setRotation(-10f * (1f - t));
+
+        if (revealLinearProgress <= 0f) {
+            final float settlePop = 0.055f
+                    * (float) Math.sin(tossProgress * Math.PI) * tossProgress;
+            final float scale = 0.28f + 0.72f * t + settlePop;
+            iconView.setScaleX(scale);
+            iconView.setScaleY(scale);
+            iconView.setAlpha(MathUtils.constrain(tossProgress / 0.20f, 0f, 1f));
+        } else {
+            // Brief crisp beat at screen center, then clean fade out as app reveals.
+            final float fadeOut = MathUtils.constrain((revealLinearProgress - 0.22f) / 0.78f,
+                    0f, 1f);
+            final float scale = 1f + 0.04f * revealLinearProgress;
+            iconView.setScaleX(scale);
+            iconView.setScaleY(scale);
+            iconView.setAlpha(1f - ICON_INTERPOLATOR.getInterpolation(fadeOut));
+        }
     }
 
     private static float getProgress(float linearProgress, long delay, long duration,
@@ -249,12 +313,44 @@ public class SplashScreenExitAnimationUtils {
             splashScreenView.setBackgroundColor(Color.BLUE);
         }
 
+        final SplashScreenView udonSplashView = splashScreenView instanceof SplashScreenView
+                ? (SplashScreenView) splashScreenView : null;
+        final boolean isUdonChibiExit = udonSplashView != null
+                && udonSplashView.hasUdonChibiSplash();
+        final float[] udonTossOrigin = new float[2];
+        if (isUdonChibiExit) {
+            udonSplashView.prepareUdonExitToss(udonTossOrigin);
+        }
+        final float udonArcLiftPx =
+                18f * splashScreenView.getResources().getDisplayMetrics().density;
+
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(animationDuration);
         animator.setInterpolator(Interpolators.LINEAR);
         animator.addUpdateListener(animation -> {
 
             float linearProgress = (float) animation.getAnimatedValue();
+            final float revealLinearProgress = getProgress(linearProgress, appRevealDelay,
+                    appRevealDuration, animationDuration);
+
+            if (isUdonChibiExit) {
+                final View iconView = udonSplashView.getIconView();
+                final View brandingView = udonSplashView.getBrandingView();
+                final float tossProgress = getProgress(linearProgress, 0 /* delay */,
+                        Math.max(1, appRevealDelay), animationDuration);
+                if (iconView != null) {
+                    applyUdonIconToss(iconView, udonTossOrigin, udonArcLiftPx,
+                            tossProgress, revealLinearProgress);
+                }
+                if (brandingView != null) {
+                    brandingView.setAlpha(brandingStartAlpha * (1f - revealLinearProgress));
+                }
+                udonSplashView.updateUdonExitToss(tossProgress, revealLinearProgress);
+                final float splashFadeProgress =
+                        Interpolators.ALPHA_OUT.getInterpolation(revealLinearProgress);
+                splashScreenView.setAlpha(1f - splashFadeProgress);
+                return;
+            }
 
             // Icon fade out progress (always starts immediately)
             final float iconFadeProgress = ICON_INTERPOLATOR.getInterpolation(getProgress(
@@ -275,8 +371,7 @@ public class SplashScreenExitAnimationUtils {
 
             // Splash screen fade out progress (possibly delayed)
             final float splashFadeProgress = Interpolators.ALPHA_OUT.getInterpolation(
-                    getProgress(linearProgress, appRevealDelay,
-                    appRevealDuration, animationDuration));
+                    revealLinearProgress);
 
             splashScreenView.setAlpha(1f - splashFadeProgress);
 

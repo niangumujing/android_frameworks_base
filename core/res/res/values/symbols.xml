@@ -2063,6 +2063,9 @@
   <java-symbol type="layout" name="splash_screen_view" />
   <java-symbol type="id" name="splashscreen_icon_view" />
   <java-symbol type="id" name="splashscreen_branding_view" />
+  <java-symbol type="drawable" name="udon_splash_chibi_walk" />
+  <java-symbol type="drawable" name="udon_splash_stage_light" />
+  <java-symbol type="drawable" name="udon_splash_stage_dark" />
 
   <!-- From services -->
   <java-symbol type="anim" name="screen_rotate_0_enter" />

@@ -86,6 +86,8 @@ public final class SplashScreenView extends FrameLayout {
     private boolean mNotCopyable;
     private boolean mIsCopied;
     private int mInitBackgroundColor;
+    @Nullable
+    private UdonSplashBackdropDrawable mUdonBackdrop;
     private View mIconView;
     private Bitmap mParceledIconBitmap;
     private View mBrandingImageView;
@@ -125,6 +127,8 @@ public final class SplashScreenView extends FrameLayout {
         private Drawable mIconDrawable;
         // It is only set for legacy splash screen which won't be sent across processes.
         private Drawable mOverlayDrawable;
+        private int mUdonBackdropMode = UdonSplashBackdropDrawable.NONE;
+        private float mUdonBackdropProgress = UdonSplashBackdropDrawable.PLAY_ENTRANCE;
         private Drawable mIconBackground;
         private SurfaceControlViewHost.SurfacePackage mSurfacePackage;
         private RemoteCallback mClientCallback;
@@ -148,6 +152,8 @@ public final class SplashScreenView extends FrameLayout {
         public Builder createFromParcel(SplashScreenViewParcelable parcelable) {
             mIconSize = parcelable.getIconSize();
             mBackgroundColor = parcelable.getBackgroundColor();
+            mUdonBackdropMode = parcelable.mUdonBackdropMode;
+            mUdonBackdropProgress = parcelable.mUdonBackdropProgress;
             mSurfacePackage = parcelable.mSurfacePackage;
             if (mSurfacePackage == null && parcelable.mIconBitmap != null) {
                 // We only create a Bitmap copies of immobile icons since animated icon are using
@@ -196,6 +202,14 @@ public final class SplashScreenView extends FrameLayout {
          */
         public Builder setOverlayDrawable(@Nullable Drawable drawable) {
             mOverlayDrawable = drawable;
+            return this;
+        }
+
+        /** Configures the vector background for an eligible Udon starting window. */
+        public Builder setUdonSplashBackdrop(boolean light) {
+            mUdonBackdropMode = light ? UdonSplashBackdropDrawable.LIGHT
+                    : UdonSplashBackdropDrawable.DARK;
+            mUdonBackdropProgress = UdonSplashBackdropDrawable.PLAY_ENTRANCE;
             return this;
         }
 
@@ -253,6 +267,12 @@ public final class SplashScreenView extends FrameLayout {
             view.mInitBackgroundColor = mBackgroundColor;
             if (mOverlayDrawable != null) {
                 view.setBackground(mOverlayDrawable);
+            } else if (mUdonBackdropMode != UdonSplashBackdropDrawable.NONE) {
+                view.mUdonBackdrop = new UdonSplashBackdropDrawable(mContext, mUdonBackdropMode,
+                        mContext.getResources().getDisplayMetrics().density,
+                        mUdonBackdropProgress);
+                view.mInitBackgroundColor = view.mUdonBackdrop.getBaseColor();
+                view.setBackground(view.mUdonBackdrop);
             } else {
                 view.setBackgroundColor(mBackgroundColor);
             }
@@ -289,6 +309,13 @@ public final class SplashScreenView extends FrameLayout {
                 }
                 hasIcon = true;
                 view.mIconView = imageView;
+                if (view.mUdonBackdrop != null
+                        && mUdonBackdropProgress == UdonSplashBackdropDrawable.PLAY_ENTRANCE
+                        && !view.mUdonBackdrop.isCompactFallback()) {
+                    // Keep the center icon hidden while the chibi walks & flips the crystal;
+                    // the exit animation launches it from her hands to screen center.
+                    imageView.setAlpha(0f);
+                }
             }
             if (mOverlayDrawable != null || (!hasIcon && !mAllowHandleSolidColor)) {
                 view.setNotCopyable();
@@ -416,6 +443,7 @@ public final class SplashScreenView extends FrameLayout {
      * @hide
      */
     public void onCopied() {
+        stopUdonSplashBackdropAnimation();
         mIsCopied = true;
         if (mSurfaceView == null) {
             return;
@@ -530,6 +558,7 @@ public final class SplashScreenView extends FrameLayout {
         if (mHasRemoved) {
             return;
         }
+        stopUdonSplashBackdropAnimation();
         setVisibility(GONE);
         if (mParceledIconBitmap != null) {
             if (mIconView instanceof ImageView) {
@@ -565,9 +594,61 @@ public final class SplashScreenView extends FrameLayout {
         mHasRemoved = true;
     }
 
+    /**
+     * Stops the backdrop walk/crystal loop when the starting window is being torn down.
+     * @hide
+     */
+    public void stopUdonSplashBackdropAnimation() {
+        if (mUdonBackdrop != null) {
+            mUdonBackdrop.stopWalkLoop();
+        }
+    }
+
+    /**
+     * Returns true when this starting window uses the Udon chibi walking & toss animation.
+     * @hide
+     */
+    public boolean hasUdonChibiSplash() {
+        return mUdonBackdrop != null && !mIsCopied && mSurfaceView == null
+                && mIconView != null && !mUdonBackdrop.isCompactFallback();
+    }
+
+    /**
+     * Switches the Udon chibi into its launch-toss pose and writes the launch origin coordinates
+     * (relative to this view) into {@code outOriginXY}.
+     * @hide
+     */
+    public void prepareUdonExitToss(float[] outOriginXY) {
+        if (mUdonBackdrop != null) {
+            mUdonBackdrop.prepareExitToss(outOriginXY);
+        } else if (outOriginXY != null && outOriginXY.length >= 2) {
+            outOriginXY[0] = getWidth() * 0.5f;
+            outOriginXY[1] = getHeight() * 0.5f;
+        }
+    }
+
+    /**
+     * Updates the Udon chibi launch-toss and vanish progress during the exit animation.
+     * @hide
+     */
+    public void updateUdonExitToss(float tossProgress, float vanishProgress) {
+        if (mUdonBackdrop != null) {
+            mUdonBackdrop.updateExitToss(tossProgress, vanishProgress);
+        }
+    }
+
+    @Override
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        if (mUdonBackdrop != null && isVisible && isAttachedToWindow()) {
+            mUdonBackdrop.startWalkLoop();
+        }
+    }
+
     /** @hide **/
     @Override
     protected void onDetachedFromWindow() {
+        stopUdonSplashBackdropAnimation();
         super.onDetachedFromWindow();
         releaseAnimationSurfaceHost();
         if (mIconView instanceof ImageView imageView
@@ -582,6 +663,10 @@ public final class SplashScreenView extends FrameLayout {
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
 
+        if (mUdonBackdrop != null && mIconView != null && mUdonBackdrop.isCompactFallback()
+                && mIconView.getAlpha() == 0f) {
+            mIconView.setAlpha(1f);
+        }
         mBrandingImageView.getDrawingRect(mTmpRect);
         final int brandingHeight = mTmpRect.height();
         if (brandingHeight == 0 || mIconView == null) {
@@ -709,6 +794,8 @@ public final class SplashScreenView extends FrameLayout {
     public static class SplashScreenViewParcelable implements Parcelable {
         private int mIconSize;
         private int mBackgroundColor;
+        private int mUdonBackdropMode;
+        private float mUdonBackdropProgress;
         private Bitmap mIconBackground;
 
         private Bitmap mIconBitmap = null;
@@ -726,6 +813,10 @@ public final class SplashScreenView extends FrameLayout {
             final View iconView = view.getIconView();
             mIconSize = iconView != null ? iconView.getWidth() : 0;
             mBackgroundColor = view.getInitBackgroundColor();
+            if (view.mUdonBackdrop != null) {
+                mUdonBackdropMode = view.mUdonBackdrop.getMode();
+                mUdonBackdropProgress = view.mUdonBackdrop.getStateMarker();
+            }
             mIconBackground = iconView != null ? copyDrawable(iconView.getBackground()) : null;
             mSurfacePackage = view.mSurfacePackageCopy;
             if (mSurfacePackage == null) {
@@ -791,6 +882,8 @@ public final class SplashScreenView extends FrameLayout {
             mIconBackground = source.readTypedObject(Bitmap.CREATOR);
             mSurfacePackage = source.readTypedObject(SurfaceControlViewHost.SurfacePackage.CREATOR);
             mClientCallback = source.readTypedObject(RemoteCallback.CREATOR);
+            mUdonBackdropMode = source.readInt();
+            mUdonBackdropProgress = source.readFloat();
         }
 
         @Override
@@ -811,6 +904,8 @@ public final class SplashScreenView extends FrameLayout {
             dest.writeTypedObject(mIconBackground, flags);
             dest.writeTypedObject(mSurfacePackage, flags);
             dest.writeTypedObject(mClientCallback, flags);
+            dest.writeInt(mUdonBackdropMode);
+            dest.writeFloat(mUdonBackdropProgress);
         }
 
         public static final @NonNull Parcelable.Creator<SplashScreenViewParcelable> CREATOR =

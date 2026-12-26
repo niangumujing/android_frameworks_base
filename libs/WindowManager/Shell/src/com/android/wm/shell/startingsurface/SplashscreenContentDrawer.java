@@ -53,6 +53,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
@@ -62,6 +63,7 @@ import android.os.UserHandle;
 import android.util.ArrayMap;
 import android.util.DisplayMetrics;
 import android.util.Slog;
+import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
 import android.view.Display;
 import android.view.SurfaceControl;
@@ -99,6 +101,7 @@ import java.util.function.UnaryOperator;
  */
 public class SplashscreenContentDrawer {
     private static final String TAG = StartingWindowController.TAG;
+    private static final boolean IS_UDON = "udon".equals(Build.DEVICE);
 
     /**
      * The minimum duration during which the splash screen is shown when the splash screen icon is
@@ -390,8 +393,10 @@ public class SplashscreenContentDrawer {
     private int peekWindowBGColor(Context context, SplashScreenWindowAttrs attrs) {
         Trace.traceBegin(TRACE_TAG_WINDOW_MANAGER, "peekWindowBGColor");
         Drawable themeBGDrawable = null;
-        if (attrs.mWindowBgColor != 0) {
+        if (Color.alpha(attrs.mWindowBgColor) != 0) {
             themeBGDrawable = new ColorDrawable(attrs.mWindowBgColor);
+        } else if (Color.alpha(attrs.mAppWindowBgColor) == 255) {
+            themeBGDrawable = new ColorDrawable(attrs.mAppWindowBgColor);
         } else if (attrs.mWindowBgResId != 0) {
             try {
                 themeBGDrawable = context.getDrawable(attrs.mWindowBgResId);
@@ -500,8 +505,10 @@ public class SplashscreenContentDrawer {
     }
 
     private int getBGColorFromCache(ActivityInfo ai, IntSupplier windowBgColorSupplier) {
+        final int windowBgColor = Color.alpha(mTmpAttrs.mWindowBgColor) != 0
+                ? mTmpAttrs.mWindowBgColor : mTmpAttrs.mAppWindowBgColor;
         return mColorCache.getWindowColor(ai.packageName, mLastPackageContextConfigHash,
-                mTmpAttrs.mWindowBgColor, mTmpAttrs.mWindowBgResId, mForceInvertState,
+                windowBgColor, mTmpAttrs.mWindowBgResId, mForceInvertState,
                 windowBgColorSupplier).mBgColor;
     }
 
@@ -532,10 +539,42 @@ public class SplashscreenContentDrawer {
         attrs.mIconBgColor = safeReturnAttrDefault((def) -> typedArray.getColor(
                 R.styleable.Window_windowSplashScreenIconBackgroundColor, def),
                 Color.TRANSPARENT);
+        attrs.mAllowUdonBackdrop = IS_UDON && canUseUdonBackdrop(typedArray, attrs);
+        final TypedValue windowBg = typedArray.peekValue(R.styleable.Window_windowBackground);
+        // App color literals and app-owned color resources can override the palette. Framework
+        // palette resources supply the activity's background and follow system mode for the splash.
+        attrs.mAppWindowBgColor = IS_UDON && windowBg != null && windowBg.isColorType()
+                && (windowBg.resourceId >>> 24) != 0x01 ? windowBg.data : Color.TRANSPARENT;
         typedArray.recycle();
         ProtoLog.v(ShellProtoLogGroup.WM_SHELL_STARTING_WINDOW,
                 "getWindowAttrs: window attributes color: %s, replace icon: %b",
                 Integer.toHexString(attrs.mWindowBgColor), attrs.mSplashScreenIcon != null);
+    }
+
+    private static boolean canUseUdonBackdrop(TypedArray window, SplashScreenWindowAttrs attrs) {
+        if (attrs.mBrandingImage != null
+                || window.hasValue(R.styleable.Window_windowSplashscreenContent)
+                || window.hasValue(R.styleable.Window_windowSplashScreenBrandingImage)
+                || window.getBoolean(R.styleable.Window_windowIsFloating, false)
+                || window.getBoolean(R.styleable.Window_windowIsTranslucent, false)
+                || window.getBoolean(R.styleable.Window_windowShowWallpaper, false)
+                || window.getBoolean(R.styleable.Window_windowDisablePreview, false)) {
+            return false;
+        }
+        final int splashAlpha = Color.alpha(attrs.mWindowBgColor);
+        if (splashAlpha != 0) {
+            return splashAlpha == 255;
+        }
+        final TypedValue background = window.peekValue(R.styleable.Window_windowBackground);
+        if (background == null) {
+            return false;
+        }
+        if (background.isColorType()) {
+            return Color.alpha(background.data) == 255;
+        }
+        // Allow stock framework backgrounds (including older platform themes). App-provided
+        // drawables can contain full-window logos or transparency, so leave those to AOSP.
+        return (background.resourceId >>> 24) == 0x01;
     }
 
     /** Creates the wrapper with system theme to avoid unexpected styles from app. */
@@ -547,16 +586,20 @@ public class SplashscreenContentDrawer {
     public static class SplashScreenWindowAttrs {
         private int mWindowBgResId = 0;
         private int mWindowBgColor = Color.TRANSPARENT;
+        private int mAppWindowBgColor = Color.TRANSPARENT;
         private Drawable mSplashScreenIcon = null;
         private Drawable mBrandingImage = null;
         private int mIconBgColor = Color.TRANSPARENT;
+        private boolean mAllowUdonBackdrop;
 
         void reset() {
             mWindowBgResId = 0;
             mWindowBgColor = Color.TRANSPARENT;
+            mAppWindowBgColor = Color.TRANSPARENT;
             mSplashScreenIcon = null;
             mBrandingImage = null;
             mIconBgColor = Color.TRANSPARENT;
+            mAllowUdonBackdrop = false;
         }
     }
 
@@ -780,9 +823,32 @@ public class SplashscreenContentDrawer {
                 builder.setBrandingDrawable(mTmpAttrs.mBrandingImage, mBrandingImageWidth,
                         mBrandingImageHeight);
             }
+            if (mSuggestType == STARTING_WINDOW_TYPE_SPLASH_SCREEN && foreground != null
+                    && mTmpAttrs.mAllowUdonBackdrop) {
+                builder.setUdonSplashBackdrop(useLightUdonBackdrop());
+            }
             final SplashScreenView splashScreenView = builder.build();
             Trace.traceEnd(TRACE_TAG_WINDOW_MANAGER);
             return splashScreenView;
+        }
+
+        private boolean useLightUdonBackdrop() {
+            final int splashColor = mTmpAttrs.mWindowBgColor;
+            if (Color.alpha(splashColor) == 255) {
+                return ContrastColorUtil.isColorLight(splashColor);
+            }
+            final int systemNightMode = SplashscreenContentDrawer.this.mContext.getResources()
+                    .getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            final int appNightMode = mContext.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK;
+            final boolean appForcesTheme = Color.alpha(mTmpAttrs.mAppWindowBgColor) == 255
+                    || (appNightMode != Configuration.UI_MODE_NIGHT_UNDEFINED
+                            && appNightMode != systemNightMode);
+            if (Color.alpha(mThemeColor) == 255
+                    && (appForcesTheme || systemNightMode == Configuration.UI_MODE_NIGHT_UNDEFINED)) {
+                return ContrastColorUtil.isColorLight(mThemeColor);
+            }
+            return systemNightMode != Configuration.UI_MODE_NIGHT_YES;
         }
     }
 

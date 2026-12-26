@@ -5,3 +5,8 @@
 }
 
 -keep,allowoptimization,allowaccessmodification class com.android.systemui.dagger.DaggerReferenceGlobalRootComponent** { !synthetic *; }
+
+# Keep the Udon splash eligibility check visible in the compiled DEX.
+-keepclassmembers class com.android.wm.shell.startingsurface.SplashscreenContentDrawer {
+    private static boolean canUseUdonBackdrop(android.content.res.TypedArray, com.android.wm.shell.startingsurface.SplashscreenContentDrawer$SplashScreenWindowAttrs);
+}

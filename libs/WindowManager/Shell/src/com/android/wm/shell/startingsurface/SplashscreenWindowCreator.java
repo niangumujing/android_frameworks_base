@@ -464,16 +464,21 @@ class SplashscreenWindowCreator extends AbsSplashWindowCreator {
             }
             if (immediately
                     || mSuggestType == STARTING_WINDOW_TYPE_LEGACY_SPLASH_SCREEN) {
+                mSplashView.stopUdonSplashBackdropAnimation();
                 removeWindowInner(mRootView, info, false);
             } else {
                 if (info.playRevealAnimation) {
                     mSplashscreenContentDrawer.applyExitAnimation(mSplashView,
                             info.windowAnimationLeash, info.mainFrame,
-                            () -> removeWindowInner(mRootView, info, true),
+                            () -> {
+                                mSplashView.stopUdonSplashBackdropAnimation();
+                                removeWindowInner(mRootView, info, true);
+                            },
                             mCreateTime, info.roundedCornerRadius);
                 } else {
                     // the SplashScreenView has been copied to client, hide the view to skip
                     // default exit animation
+                    mSplashView.stopUdonSplashBackdropAnimation();
                     removeWindowInner(mRootView, info, true);
                 }
             }
