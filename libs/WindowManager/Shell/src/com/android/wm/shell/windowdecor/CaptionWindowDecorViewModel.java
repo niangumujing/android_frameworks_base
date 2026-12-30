@@ -28,8 +28,10 @@ import static com.android.wm.shell.windowdecor.DragPositioningCallbackUtility.ge
 
 import android.annotation.NonNull;
 import android.app.ActivityManager.RunningTaskInfo;
+import android.app.ActivityTaskManager;
 import android.content.ContentResolver;
 import android.content.Context;
+import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.Region;
@@ -43,13 +45,19 @@ import android.util.Log;
 import android.util.SparseArray;
 import android.view.Choreographer;
 import android.view.Display;
+import android.view.HapticFeedbackConstants;
 import android.view.ISystemGestureExclusionListener;
 import android.view.IWindowManager;
 import android.view.MotionEvent;
 import android.view.SurfaceControl;
+import android.view.SurfaceControlViewHost;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.WindowlessWindowManager;
+import android.view.animation.Interpolator;
+import android.view.animation.PathInterpolator;
 import android.window.DisplayAreaInfo;
 import android.window.WindowContainerToken;
 import android.window.WindowContainerTransaction;
@@ -61,6 +69,7 @@ import com.android.wm.shell.R;
 import com.android.wm.shell.RootTaskDisplayAreaOrganizer;
 import com.android.wm.shell.ShellTaskOrganizer;
 import com.android.wm.shell.common.DisplayController;
+import com.android.wm.shell.common.DisplayLayout;
 import com.android.wm.shell.common.ShellExecutor;
 import com.android.wm.shell.common.SyncTransactionQueue;
 import com.android.wm.shell.freeform.FreeformTaskTransitionStarter;
@@ -112,6 +121,7 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
 
     private final SparseArray<WindowDecorationWrapper> mWindowDecorByTaskId = new SparseArray<>();
     private final ArraySet<Integer> mPendingFullscreenResetTaskIds = new ArraySet<>();
+    private final MaximizePreviewOverlay mMaximizePreview = new MaximizePreviewOverlay();
 
     private final ISystemGestureExclusionListener mGestureExclusionListener =
             new ISystemGestureExclusionListener.Stub() {
@@ -253,6 +263,9 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
         final WindowDecorationWrapper decoration = mWindowDecorByTaskId.get(taskInfo.taskId);
 
         if (!shouldShowWindowDecor(taskInfo)) {
+            if (mMaximizePreview.isForTask(taskInfo.taskId)) {
+                mMaximizePreview.hide(/* animate= */ false);
+            }
             final boolean hadDecoration =
                     decoration != null || mPendingFullscreenResetTaskIds.remove(taskInfo.taskId);
             if (decoration != null) {
@@ -297,6 +310,9 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
 
     @Override
     public void destroyWindowDecoration(RunningTaskInfo taskInfo) {
+        if (mMaximizePreview.isForTask(taskInfo.taskId)) {
+            mMaximizePreview.hide(/* animate= */ false);
+        }
         final WindowDecorationWrapper decoration =
                 mWindowDecorByTaskId.removeReturnOld(taskInfo.taskId);
         if (decoration == null) return;
@@ -395,19 +411,44 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
                 /* inSyncWithTransition= */ true, taskSurface);
     }
 
+    private void maximizeTask(@Nullable RunningTaskInfo taskInfo) {
+        if (taskInfo == null || mTaskOperations == null) {
+            return;
+        }
+        final DisplayAreaInfo rootDisplayAreaInfo =
+                mRootTaskDisplayAreaOrganizer.getDisplayAreaInfo(taskInfo.displayId);
+        if (rootDisplayAreaInfo == null) {
+            return;
+        }
+        mTaskOperations.maximizeTask(taskInfo,
+                rootDisplayAreaInfo.configuration.windowConfiguration.getWindowingMode());
+    }
+
     private class CaptionTouchEventListener implements
             View.OnClickListener,
             WindowDecorLinearLayout.GestureInterceptor,
             DragDetector.MotionEventHandler {
+
+        private static final long DOUBLE_TAP_TIMEOUT_MS = 280L;
 
         private final int mTaskId;
         private final WindowContainerToken mTaskToken;
         private final DragPositioningCallback mDragPositioningCallback;
         private final DragDetector mDragDetector;
         private final int mDisplayId;
+        private final int mTouchSlop;
+        private final int mTopMaximizeHotZonePx;
+        private final int mTopMaximizeExitHysteresisPx;
 
         private int mDragPointerId = -1;
         private boolean mIsDragging;
+        private boolean mInMaximizeHotZone;
+        private long mLastTapUpTimeMs;
+        private float mLastTapUpRawX;
+        private float mLastTapUpRawY;
+        private boolean mPendingDoubleTap;
+
+        private final Runnable mPendingSingleTapRunnable;
 
         private CaptionTouchEventListener(
                 RunningTaskInfo taskInfo,
@@ -415,9 +456,65 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
             mTaskId = taskInfo.taskId;
             mTaskToken = taskInfo.token;
             mDragPositioningCallback = dragPositioningCallback;
-            mDragDetector = new DragDetector(this, 0 /* holdToDragMinDurationMs */,
-                    ViewConfiguration.get(mContext).getScaledTouchSlop());
+            mTouchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
+            mTopMaximizeHotZonePx = mContext.getResources().getDimensionPixelSize(
+                    R.dimen.freeform_drag_maximize_hot_zone_height);
+            mTopMaximizeExitHysteresisPx = Math.round(
+                    6f * mContext.getResources().getDisplayMetrics().density);
+            mDragDetector = new DragDetector(this, 0 /* holdToDragMinDurationMs */, mTouchSlop);
             mDisplayId = taskInfo.displayId;
+            mPendingSingleTapRunnable = () -> {
+                final WindowDecorationWrapper decoration = mWindowDecorByTaskId.get(mTaskId);
+                if (decoration == null || !decoration.isDotHandleEnabled() || mIsDragging) {
+                    return;
+                }
+                final RunningTaskInfo latestTaskInfo = mTaskOrganizer.getRunningTaskInfo(mTaskId);
+                if (latestTaskInfo == null || !latestTaskInfo.isFreeform()) {
+                    return;
+                }
+                if (!decoration.isHandleMenuOpen()) {
+                    decoration.toggleHandleMenu();
+                }
+            };
+        }
+
+        private void cancelPendingTapState() {
+            mMainHandler.removeCallbacks(mPendingSingleTapRunnable);
+            mPendingDoubleTap = false;
+            mLastTapUpTimeMs = 0L;
+        }
+
+        private boolean isWithinDoubleTapSlop(float rawX, float rawY) {
+            final float dx = rawX - mLastTapUpRawX;
+            final float dy = rawY - mLastTapUpRawY;
+            return Math.hypot(dx, dy) <= mTouchSlop;
+        }
+
+        private boolean isWithinDoubleTapWindow(long eventTimeMs, float rawX, float rawY) {
+            if (mLastTapUpTimeMs <= 0L) {
+                return false;
+            }
+            final long dt = eventTimeMs - mLastTapUpTimeMs;
+            return dt >= 0L && dt <= DOUBLE_TAP_TIMEOUT_MS && isWithinDoubleTapSlop(rawX, rawY);
+        }
+
+        private void updateMaximizeHotZone(
+                @Nullable View v,
+                @NonNull RunningTaskInfo taskInfo,
+                @NonNull WindowDecorationWrapper decoration,
+                float rawY) {
+            if (!mInMaximizeHotZone) {
+                if (rawY <= mTopMaximizeHotZonePx) {
+                    mInMaximizeHotZone = true;
+                    if (v != null) {
+                        v.performHapticFeedback(HapticFeedbackConstants.GESTURE_START);
+                    }
+                    mMaximizePreview.show(taskInfo, decoration.getTaskSurface());
+                }
+            } else if (rawY > mTopMaximizeHotZonePx + mTopMaximizeExitHysteresisPx) {
+                mInMaximizeHotZone = false;
+                mMaximizePreview.hide(/* animate= */ true);
+            }
         }
 
         @Override
@@ -432,11 +529,7 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
                 // doesn't matter.
                 mTaskOperations.minimizeTask(mTaskToken, mTaskId, /* isLastTask= */ false);
             } else if (id == R.id.maximize_window) {
-                RunningTaskInfo taskInfo = mTaskOrganizer.getRunningTaskInfo(mTaskId);
-                final DisplayAreaInfo rootDisplayAreaInfo =
-                        mRootTaskDisplayAreaOrganizer.getDisplayAreaInfo(taskInfo.displayId);
-                mTaskOperations.maximizeTask(taskInfo,
-                        rootDisplayAreaInfo.configuration.windowConfiguration.getWindowingMode());
+                maximizeTask(mTaskOrganizer.getRunningTaskInfo(mTaskId));
             }
         }
 
@@ -452,13 +545,16 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
             }
             if (e.getAction() == MotionEvent.ACTION_DOWN) {
                 final RunningTaskInfo taskInfo = mTaskOrganizer.getRunningTaskInfo(mTaskId);
-                if (!mFocusTransitionObserver.hasGlobalFocus(taskInfo)) {
+                if (taskInfo != null && !mFocusTransitionObserver.hasGlobalFocus(taskInfo)) {
                     final WindowContainerTransaction wct = new WindowContainerTransaction();
                     wct.reorder(mTaskToken, true /* onTop */, true /* includingParents */);
                     mSyncQueue.queue(wct);
                 }
             }
             final WindowDecorationWrapper decoration = mWindowDecorByTaskId.get(mTaskId);
+            if (decoration == null) {
+                return false;
+            }
 
             final int actionMasked = e.getActionMasked();
             final boolean isDown = actionMasked == MotionEvent.ACTION_DOWN;
@@ -493,7 +589,7 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
             }
             // Otherwise pilfer so that windows below receive cancellations for this gesture, and
             // continue normal handling as a caption gesture.
-            if (mInputManager != null) {
+            if (mInputManager != null && v.getViewRootImpl() != null) {
                 // TODO(b/352127475): Only pilfer once per gesture
                 mInputManager.pilferPointers(v.getViewRootImpl().getInputToken());
             }
@@ -501,7 +597,7 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
                 // Gesture is finished, reset state.
                 mShouldPilferCaptionEvents = false;
             }
-            return mDragDetector.onMotionEvent(e);
+            return mDragDetector.onMotionEvent(v, e);
         }
 
         /**
@@ -511,16 +607,30 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
         @Override
         public boolean handleMotionEvent(@Nullable View v, MotionEvent e) {
             final RunningTaskInfo taskInfo = mTaskOrganizer.getRunningTaskInfo(mTaskId);
-            if (taskInfo.getWindowingMode() == WINDOWING_MODE_FULLSCREEN) {
+            if (taskInfo == null || taskInfo.getWindowingMode() == WINDOWING_MODE_FULLSCREEN) {
+                mInMaximizeHotZone = false;
+                if (mMaximizePreview.isForTask(mTaskId)) {
+                    mMaximizePreview.hide(/* animate= */ false);
+                }
                 return false;
             }
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: {
                     mDragPointerId = e.getPointerId(0);
+                    final float rawX = e.getRawX(0);
+                    final float rawY = e.getRawY(0);
+                    final WindowDecorationWrapper decoration = mWindowDecorByTaskId.get(mTaskId);
+                    final boolean isDotHandle = decoration != null && decoration.isDotHandleEnabled();
+                    mPendingDoubleTap = isDotHandle
+                            && isWithinDoubleTapWindow(e.getEventTime(), rawX, rawY);
+                    if (mPendingDoubleTap) {
+                        mMainHandler.removeCallbacks(mPendingSingleTapRunnable);
+                    }
                     mDragPositioningCallback.onDragPositioningStart(
-                            0 /* ctrlType */, e.getDisplayId(), e.getRawX(0), e.getRawY(0),
+                            0 /* ctrlType */, e.getDisplayId(), rawX, rawY,
                             getInputMethodFromMotionEvent(e));
                     mIsDragging = false;
+                    mInMaximizeHotZone = false;
                     return true;
                 }
                 case MotionEvent.ACTION_MOVE: {
@@ -530,14 +640,19 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
                     final WindowDecorationWrapper decoration = mWindowDecorByTaskId.get(mTaskId);
                     // If a decor's resize drag zone is active, don't also try to reposition it.
                     if (decoration == null || decoration.isHandlingDragResize()) break;
+                    cancelPendingTapState();
                     if (decoration.isHandleMenuOpen()) {
                         decoration.closeHandleMenu();
                     }
                     final int dragPointerIdx = e.findPointerIndex(mDragPointerId);
+                    final float rawX = e.getRawX(dragPointerIdx);
+                    final float rawY = e.getRawY(dragPointerIdx);
                     mDragPositioningCallback.onDragPositioningMove(
-                            e.getDisplayId(),
-                            e.getRawX(dragPointerIdx), e.getRawY(dragPointerIdx));
+                            e.getDisplayId(), rawX, rawY);
                     mIsDragging = true;
+                    if (decoration.isDotHandleEnabled()) {
+                        updateMaximizeHotZone(v, taskInfo, decoration, rawY);
+                    }
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
@@ -546,13 +661,27 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
                         mDragPointerId = e.getPointerId(0);
                     }
                     final int dragPointerIdx = e.findPointerIndex(mDragPointerId);
+                    final boolean isActionUp = e.getActionMasked() == MotionEvent.ACTION_UP;
                     final boolean wasDragging = mIsDragging;
+                    final boolean wasInMaximizeHotZone = mInMaximizeHotZone;
                     mIsDragging = false;
+                    mInMaximizeHotZone = false;
                     final WindowDecorationWrapper decoration = mWindowDecorByTaskId.get(mTaskId);
                     if (wasDragging) {
+                        cancelPendingTapState();
                         final Rect newTaskBounds = mDragPositioningCallback.onDragPositioningEnd(
                                 e.getDisplayId(),
                                 e.getRawX(dragPointerIdx), e.getRawY(dragPointerIdx));
+                        if (mMaximizePreview.isForTask(mTaskId)) {
+                            mMaximizePreview.hide(/* animate= */ false);
+                        }
+                        if (isActionUp && wasInMaximizeHotZone) {
+                            if (decoration != null && decoration.isHandleMenuOpen()) {
+                                decoration.closeHandleMenu();
+                            }
+                            maximizeTask(taskInfo);
+                            return true;
+                        }
                         if (decoration != null) {
                             DragPositioningCallbackUtility.snapTaskBoundsIfNecessary(newTaskBounds,
                                     decoration.getValidDragArea());
@@ -569,14 +698,249 @@ public class CaptionWindowDecorViewModel implements WindowDecorViewModel, FocusT
                                     newTaskBounds.left, newTaskBounds.top);
                             t.apply();
                         }
-                    } else if (e.getActionMasked() == MotionEvent.ACTION_UP
-                            && decoration != null && decoration.isDotHandleEnabled()) {
-                        decoration.toggleHandleMenu();
+                    } else {
+                        if (mMaximizePreview.isForTask(mTaskId)) {
+                            mMaximizePreview.hide(/* animate= */ false);
+                        }
+                        if (!isActionUp) {
+                            cancelPendingTapState();
+                            return true;
+                        }
+                        if (decoration != null && decoration.isDotHandleEnabled()) {
+                            final float rawX = e.getRawX(dragPointerIdx);
+                            final float rawY = e.getRawY(dragPointerIdx);
+                            final long upTime = e.getEventTime();
+                            if (mPendingDoubleTap && isWithinDoubleTapSlop(rawX, rawY)) {
+                                cancelPendingTapState();
+                                decoration.closeHandleMenu();
+                                if (v != null) {
+                                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                                }
+                                maximizeTask(taskInfo);
+                            } else if (decoration.isHandleMenuOpen()) {
+                                mMainHandler.removeCallbacks(mPendingSingleTapRunnable);
+                                mPendingDoubleTap = false;
+                                mLastTapUpTimeMs = upTime;
+                                mLastTapUpRawX = rawX;
+                                mLastTapUpRawY = rawY;
+                                if (v != null) {
+                                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                                }
+                                decoration.toggleHandleMenu();
+                            } else {
+                                mPendingDoubleTap = false;
+                                mLastTapUpTimeMs = upTime;
+                                mLastTapUpRawX = rawX;
+                                mLastTapUpRawY = rawY;
+                                if (v != null) {
+                                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                                }
+                                mMainHandler.removeCallbacks(mPendingSingleTapRunnable);
+                                mMainHandler.postDelayed(
+                                        mPendingSingleTapRunnable, DOUBLE_TAP_TIMEOUT_MS);
+                            }
+                        }
                     }
                     return true;
                 }
             }
             return true;
+        }
+    }
+
+    /**
+     * Manages a lightweight translucent rounded fullscreen preview outline behind the dragged
+     * freeform task when dragging its handle into the top screen maximize hot-zone.
+     */
+    private final class MaximizePreviewOverlay {
+        private static final long SHOW_ANIM_MS = 160L;
+        private static final long HIDE_ANIM_MS = 120L;
+        private final Interpolator mShowInterpolator = new PathInterpolator(0.2f, 0f, 0f, 1f);
+        private final Interpolator mHideInterpolator = new PathInterpolator(0.4f, 0f, 1f, 1f);
+
+        @Nullable private SurfaceControl mLeash;
+        @Nullable private SurfaceControlViewHost mViewHost;
+        @Nullable private View mPreviewView;
+        private int mTaskId = ActivityTaskManager.INVALID_TASK_ID;
+
+        @Nullable private SurfaceControl mClosingLeash;
+        @Nullable private SurfaceControlViewHost mClosingViewHost;
+        @Nullable private View mClosingPreviewView;
+        private int mClosingTaskId = ActivityTaskManager.INVALID_TASK_ID;
+
+        boolean isForTask(int taskId) {
+            return mTaskId == taskId || mClosingTaskId == taskId;
+        }
+
+        void show(@NonNull RunningTaskInfo taskInfo, @Nullable SurfaceControl taskSurface) {
+            if (mLeash != null && mTaskId == taskInfo.taskId) {
+                return;
+            }
+            hide(/* animate= */ false);
+            if (taskSurface == null || !taskSurface.isValid()) {
+                return;
+            }
+            final Display display = mDisplayController.getDisplay(taskInfo.displayId);
+            final DisplayLayout layout = mDisplayController.getDisplayLayout(taskInfo.displayId);
+            if (display == null || layout == null
+                    || mRootTaskDisplayAreaOrganizer.getDisplayAreaInfo(taskInfo.displayId) == null) {
+                return;
+            }
+            final int screenW = layout.width();
+            final int screenH = layout.height();
+            if (screenW <= 0 || screenH <= 0) {
+                return;
+            }
+            final SurfaceControl.Builder builder = new SurfaceControl.Builder()
+                    .setName("FreeformMaximizePreview of Task=" + taskInfo.taskId)
+                    .setContainerLayer()
+                    .setCallsite("CaptionWindowDecorViewModel.showMaximizePreview");
+            mRootTaskDisplayAreaOrganizer.attachToDisplayArea(taskInfo.displayId, builder);
+            final SurfaceControl leash = builder.build();
+            if (!leash.isValid()) {
+                return;
+            }
+            final Context displayContext =
+                    mDisplayController.getDisplayContext(taskInfo.displayId);
+            final Context previewContext = displayContext != null ? displayContext : mContext;
+            final View previewView = new View(previewContext);
+            previewView.setBackgroundResource(R.drawable.freeform_maximize_preview_bg);
+            previewView.setAlpha(0f);
+            previewView.setScaleX(0.95f);
+            previewView.setScaleY(0.95f);
+            previewView.setPivotX(screenW / 2f);
+            previewView.setPivotY(0f);
+
+            final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    screenW,
+                    screenH,
+                    WindowManager.LayoutParams.TYPE_APPLICATION,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    PixelFormat.TRANSPARENT);
+            lp.setTitle("FreeformMaximizePreview of Task=" + taskInfo.taskId);
+            lp.setTrustedOverlay();
+            lp.inputFeatures |= WindowManager.LayoutParams.INPUT_FEATURE_NO_INPUT_CHANNEL;
+
+            final SurfaceControlViewHost viewHost;
+            try {
+                final WindowlessWindowManager wwm = new WindowlessWindowManager(
+                        previewContext.getResources().getConfiguration(), leash,
+                        /* hostInputTransferToken= */ null);
+                viewHost = new SurfaceControlViewHost(
+                        previewContext, display, wwm, "FreeformMaximizePreview");
+                viewHost.setView(previewView, lp);
+            } catch (Throwable t) {
+                Log.w(TAG, "Failed to create maximize preview overlay", t);
+                try (SurfaceControl.Transaction cleanupT = new SurfaceControl.Transaction()) {
+                    cleanupT.remove(leash).apply();
+                }
+                return;
+            }
+
+            try (SurfaceControl.Transaction showT = new SurfaceControl.Transaction()) {
+                showT.setPosition(leash, 0, 0)
+                        .setWindowCrop(leash, screenW, screenH)
+                        .setRelativeLayer(leash, taskSurface, -1)
+                        .show(leash)
+                        .apply();
+            }
+
+            mLeash = leash;
+            mViewHost = viewHost;
+            mPreviewView = previewView;
+            mTaskId = taskInfo.taskId;
+
+            previewView.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(SHOW_ANIM_MS)
+                    .setInterpolator(mShowInterpolator)
+                    .start();
+        }
+
+        void hide(boolean animate) {
+            if (!animate) {
+                releaseClosingImmediate();
+                releaseActiveImmediate();
+                return;
+            }
+            if (mLeash == null || mViewHost == null || mPreviewView == null) {
+                releaseActiveImmediate();
+                return;
+            }
+            releaseClosingImmediate();
+            final SurfaceControl closingLeash = mLeash;
+            final SurfaceControlViewHost closingHost = mViewHost;
+            final View closingView = mPreviewView;
+            final int closingTaskId = mTaskId;
+            mLeash = null;
+            mViewHost = null;
+            mPreviewView = null;
+            mTaskId = ActivityTaskManager.INVALID_TASK_ID;
+
+            mClosingLeash = closingLeash;
+            mClosingViewHost = closingHost;
+            mClosingPreviewView = closingView;
+            mClosingTaskId = closingTaskId;
+
+            closingView.animate().cancel();
+            closingView.animate()
+                    .alpha(0f)
+                    .scaleX(0.96f)
+                    .scaleY(0.96f)
+                    .setDuration(HIDE_ANIM_MS)
+                    .setInterpolator(mHideInterpolator)
+                    .withEndAction(() -> {
+                        if (mClosingLeash == closingLeash) {
+                            releaseClosingImmediate();
+                        }
+                    })
+                    .start();
+        }
+
+        private void releaseActiveImmediate() {
+            final View view = mPreviewView;
+            final SurfaceControlViewHost host = mViewHost;
+            final SurfaceControl leash = mLeash;
+            mPreviewView = null;
+            mViewHost = null;
+            mLeash = null;
+            mTaskId = ActivityTaskManager.INVALID_TASK_ID;
+            releaseResources(view, host, leash);
+        }
+
+        private void releaseClosingImmediate() {
+            final View view = mClosingPreviewView;
+            final SurfaceControlViewHost host = mClosingViewHost;
+            final SurfaceControl leash = mClosingLeash;
+            mClosingPreviewView = null;
+            mClosingViewHost = null;
+            mClosingLeash = null;
+            mClosingTaskId = ActivityTaskManager.INVALID_TASK_ID;
+            releaseResources(view, host, leash);
+        }
+
+        private void releaseResources(
+                @Nullable View view,
+                @Nullable SurfaceControlViewHost host,
+                @Nullable SurfaceControl leash) {
+            if (view != null) {
+                view.animate().cancel();
+            }
+            if (host != null) {
+                try {
+                    host.release();
+                } catch (Throwable ignored) {
+                    // Ignore already released host.
+                }
+            }
+            if (leash != null && leash.isValid()) {
+                try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                    t.remove(leash).apply();
+                }
+            }
         }
     }
 

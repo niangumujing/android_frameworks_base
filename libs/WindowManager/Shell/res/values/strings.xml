@@ -413,4 +413,11 @@
 
     <!-- Text to show during package update. -->
     <string name="package_update_text">Updating...</string>
+
+    <!-- Accessibility text for the freeform handle menu buttons. -->
+    <string name="freeform_handle_proportional_scaling_on">Proportional scaling on</string>
+    <string name="freeform_handle_proportional_scaling_off">Proportional scaling off</string>
+    <string name="freeform_handle_minimize_button_text">Minimize</string>
+    <string name="freeform_handle_maximize_button_text">Maximize</string>
+    <string name="freeform_handle_close_button_text">Close</string>
 </resources>

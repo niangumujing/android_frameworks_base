@@ -456,9 +456,22 @@
     <!-- Dimensions for the centered 3-dot floating handle and its expandable action pill. -->
     <dimen name="freeform_handle_width">76dp</dimen>
     <dimen name="freeform_handle_height">28dp</dimen>
-    <dimen name="freeform_handle_menu_width">156dp</dimen>
+    <dimen name="freeform_handle_pill_corner_radius">8dp</dimen>
+    <dimen name="freeform_handle_pill_blur_radius">14dp</dimen>
+    <dimen name="freeform_handle_pill_elevation">3dp</dimen>
+    <dimen name="freeform_handle_menu_width">204dp</dimen>
+    <dimen name="freeform_handle_menu_width_compact">164dp</dimen>
     <dimen name="freeform_handle_menu_height">44dp</dimen>
     <dimen name="freeform_handle_menu_top_margin">30dp</dimen>
+    <dimen name="freeform_handle_menu_corner_radius">22dp</dimen>
+    <dimen name="freeform_handle_menu_blur_radius">20dp</dimen>
+    <dimen name="freeform_handle_menu_elevation">10dp</dimen>
+    <dimen name="freeform_handle_menu_shadow_pad_h">14dp</dimen>
+    <dimen name="freeform_handle_menu_shadow_pad_top">8dp</dimen>
+    <dimen name="freeform_handle_menu_shadow_pad_bottom">18dp</dimen>
+    <dimen name="freeform_drag_maximize_hot_zone_height">36dp</dimen>
+    <dimen name="freeform_maximize_preview_inset">10dp</dimen>
+    <dimen name="freeform_maximize_preview_corner_radius">28dp</dimen>
 
     <!-- The height of the app handle shown for Foldables / Tablets. -->
     <dimen name="app_handle_height">4dp</dimen>

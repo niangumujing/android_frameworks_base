@@ -70,4 +70,27 @@
     <color name="desktop_mode_caption_button">#00000000</color>
     <color name="tiling_handle_background_light">#000000</color>
     <color name="tiling_handle_background_dark">#FFFFFF</color>
+
+    <!-- Freeform floating handle & frosted glass menu (Light) -->
+    <color name="freeform_handle_pill_surface">@color/materialColorSurfaceBright</color>
+    <color name="freeform_handle_menu_surface">@color/materialColorSurfaceBright</color>
+    <color name="freeform_handle_rim_stroke">#26000000</color>
+    <color name="freeform_handle_rim_top">#E6FFFFFF</color>
+    <color name="freeform_handle_rim_bottom">#38000000</color>
+    <color name="freeform_handle_sheen_top">#44FFFFFF</color>
+    <color name="freeform_handle_sheen_mid">#10FFFFFF</color>
+    <color name="freeform_handle_sheen_bottom">#0C000000</color>
+    <color name="freeform_handle_dot_color">@color/materialColorOnSurface</color>
+    <color name="freeform_handle_icon_tint">@color/materialColorOnSurface</color>
+    <color name="freeform_handle_active_bg">@color/materialColorPrimaryContainer</color>
+    <color name="freeform_handle_active_icon_tint">@color/materialColorOnPrimaryContainer</color>
+    <color name="freeform_handle_active_sheen_top">#52FFFFFF</color>
+    <color name="freeform_handle_active_sheen_mid">#14FFFFFF</color>
+    <color name="freeform_handle_active_rim_stroke">#AAFFFFFF</color>
+    <color name="freeform_handle_menu_shadow_ambient">#26000000</color>
+    <color name="freeform_handle_menu_shadow_spot">#44000000</color>
+    <color name="freeform_handle_pill_shadow_ambient">#20000000</color>
+    <color name="freeform_handle_pill_shadow_spot">#38000000</color>
+    <color name="freeform_maximize_preview_stroke">@color/materialColorPrimary</color>
+    <color name="freeform_maximize_preview_sheen_top">#36FFFFFF</color>
 </resources>

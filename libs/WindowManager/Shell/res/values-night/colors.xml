@@ -19,4 +19,27 @@
     <color name="bubbles_icon_tint">@color/GM2_grey_200</color>
     <!-- Splash screen-->
     <color name="splash_window_background_default">@color/splash_screen_bg_dark</color>
+
+    <!-- Freeform floating handle & frosted glass menu (Dark) -->
+    <color name="freeform_handle_pill_surface">@color/materialColorSurfaceContainerHigh</color>
+    <color name="freeform_handle_menu_surface">@color/materialColorSurfaceContainerHigh</color>
+    <color name="freeform_handle_rim_stroke">#30FFFFFF</color>
+    <color name="freeform_handle_rim_top">#78FFFFFF</color>
+    <color name="freeform_handle_rim_bottom">#2AFFFFFF</color>
+    <color name="freeform_handle_sheen_top">#28FFFFFF</color>
+    <color name="freeform_handle_sheen_mid">#0AFFFFFF</color>
+    <color name="freeform_handle_sheen_bottom">#1A000000</color>
+    <color name="freeform_handle_dot_color">@color/materialColorOnSurface</color>
+    <color name="freeform_handle_icon_tint">@color/materialColorOnSurface</color>
+    <color name="freeform_handle_active_bg">@color/materialColorPrimaryContainer</color>
+    <color name="freeform_handle_active_icon_tint">@color/materialColorOnPrimaryContainer</color>
+    <color name="freeform_handle_active_sheen_top">#30FFFFFF</color>
+    <color name="freeform_handle_active_sheen_mid">#0CFFFFFF</color>
+    <color name="freeform_handle_active_rim_stroke">#66FFFFFF</color>
+    <color name="freeform_handle_menu_shadow_ambient">#55000000</color>
+    <color name="freeform_handle_menu_shadow_spot">#88000000</color>
+    <color name="freeform_handle_pill_shadow_ambient">#48000000</color>
+    <color name="freeform_handle_pill_shadow_spot">#72000000</color>
+    <color name="freeform_maximize_preview_stroke">@color/materialColorPrimary</color>
+    <color name="freeform_maximize_preview_sheen_top">#20FFFFFF</color>
 </resources>

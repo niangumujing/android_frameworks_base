@@ -7,6 +7,8 @@
     android:gravity="center"
     android:orientation="horizontal"
     android:background="@android:color/transparent"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:clickable="true">
 
     <LinearLayout
@@ -15,6 +17,7 @@
         android:layout_height="16dp"
         android:gravity="center"
         android:orientation="horizontal"
+        android:elevation="@dimen/freeform_handle_pill_elevation"
         android:background="@drawable/freeform_handle_pill_bg">
 
         <View

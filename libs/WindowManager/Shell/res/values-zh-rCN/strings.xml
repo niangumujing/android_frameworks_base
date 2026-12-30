@@ -181,4 +181,9 @@
     <string name="open_by_default_splash_dialog_app_text" msgid="2680408983754147907">"留在应用内"</string>
     <string name="open_by_default_splash_dialog_ask_me_later_text" msgid="2706872945449736432">"以后再说"</string>
     <string name="package_update_text" msgid="196015273357188152">"正在更新…"</string>
+    <string name="freeform_handle_proportional_scaling_on">"等比缩放已开启"</string>
+    <string name="freeform_handle_proportional_scaling_off">"等比缩放已关闭"</string>
+    <string name="freeform_handle_minimize_button_text">"最小化"</string>
+    <string name="freeform_handle_maximize_button_text">"最大化"</string>
+    <string name="freeform_handle_close_button_text">"关闭"</string>
 </resources>

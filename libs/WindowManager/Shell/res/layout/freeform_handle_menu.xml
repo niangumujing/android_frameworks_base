@@ -1,53 +1,84 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout
+<FrameLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/freeform_handle_menu"
+    android:id="@+id/freeform_handle_menu_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:gravity="center"
-    android:orientation="horizontal"
-    android:paddingStart="6dp"
-    android:paddingEnd="6dp"
-    android:background="@drawable/freeform_handle_menu_bg">
+    android:background="@android:color/transparent"
+    android:clipChildren="false"
+    android:clipToPadding="false">
 
-    <ImageButton
-        android:id="@+id/back_button"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:padding="4dp"
-        android:background="@android:color/transparent"
-        android:src="@drawable/decor_back_button_dark"
-        android:scaleType="fitCenter"
-        android:tint="#F5FFFFFF"
-        android:contentDescription="@string/back_button_text" />
+    <LinearLayout
+        android:id="@+id/freeform_handle_menu"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/freeform_handle_menu_height"
+        android:layout_gravity="top|center_horizontal"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:clipToPadding="false"
+        android:elevation="@dimen/freeform_handle_menu_elevation"
+        android:background="@drawable/freeform_handle_menu_bg">
 
-    <ImageButton
-        android:id="@+id/minimize_window"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:padding="4dp"
-        android:background="@android:color/transparent"
-        android:src="@drawable/decor_minimize_button_dark"
-        android:scaleType="fitCenter"
-        android:tint="#F5FFFFFF" />
+        <ImageButton
+            android:id="@+id/back_button"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:padding="4dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/decor_back_button_dark"
+            android:scaleType="fitCenter"
+            android:tint="@color/freeform_handle_icon_tint"
+            android:contentDescription="@string/back_button_text" />
 
-    <ImageButton
-        android:id="@+id/maximize_window"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:padding="4dp"
-        android:background="@android:color/transparent"
-        android:src="@drawable/decor_maximize_button_dark"
-        android:scaleType="fitCenter"
-        android:tint="#F5FFFFFF" />
+        <ImageButton
+            android:id="@+id/toggle_proportional_scaling"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:padding="4dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/decor_proportional_scale_button"
+            android:scaleType="fitCenter"
+            android:tint="@color/freeform_handle_icon_tint"
+            android:contentDescription="@string/freeform_handle_proportional_scaling_off" />
 
-    <ImageButton
-        android:id="@+id/close_window"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:padding="4dp"
-        android:background="@android:color/transparent"
-        android:src="@drawable/decor_close_button_dark"
-        android:scaleType="fitCenter"
-        android:tint="#F5FFFFFF" />
-</LinearLayout>
+        <ImageButton
+            android:id="@+id/minimize_window"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:padding="4dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/decor_minimize_button_dark"
+            android:scaleType="fitCenter"
+            android:tint="@color/freeform_handle_icon_tint"
+            android:contentDescription="@string/freeform_handle_minimize_button_text" />
+
+        <ImageButton
+            android:id="@+id/maximize_window"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:padding="4dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/decor_maximize_button_dark"
+            android:scaleType="fitCenter"
+            android:tint="@color/freeform_handle_icon_tint"
+            android:contentDescription="@string/freeform_handle_maximize_button_text" />
+
+        <ImageButton
+            android:id="@+id/close_window"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:padding="4dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/decor_close_button_dark"
+            android:scaleType="fitCenter"
+            android:tint="@color/freeform_handle_icon_tint"
+            android:contentDescription="@string/freeform_handle_close_button_text" />
+    </LinearLayout>
+</FrameLayout>
