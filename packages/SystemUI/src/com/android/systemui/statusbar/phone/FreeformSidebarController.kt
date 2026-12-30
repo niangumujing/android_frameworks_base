@@ -65,7 +65,6 @@ import com.android.app.displaylib.PerDisplayRepository
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.internal.policy.SystemBarUtils
 import com.android.systemui.broadcast.BroadcastDispatcher
-import com.android.systemui.common.shared.colors.SurfaceEffectColors
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.dagger.qualifiers.Main
@@ -73,7 +72,9 @@ import com.android.systemui.display.dagger.SystemUIDisplaySubcomponent
 import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.res.R
 import com.android.systemui.settings.UserTracker
+import com.android.systemui.shade.ui.OpticalGlassCardDrawable
 import com.android.systemui.shade.ui.ShadeColors
+import com.android.systemui.shade.ui.ShadeGlassStyle
 import com.android.systemui.statusbar.StatusBarState
 import com.android.systemui.statusbar.policy.ConfigurationController
 import com.android.systemui.statusbar.policy.KeyguardStateController
@@ -160,6 +161,7 @@ constructor(
     private var emptyView: TextView? = null
     private var toggleAllBtn: TextView? = null
     private var blurDrawable: BackgroundBlurDrawable? = null
+    private var cardGlassDrawable: OpticalGlassCardDrawable? = null
     private var adapter: AppGridAdapter? = null
 
     private var isShowing = false
@@ -508,11 +510,17 @@ constructor(
         val empty = inflated.requireViewById<TextView>(R.id.freeform_empty_text)
         val toggleBtn = inflated.requireViewById<TextView>(R.id.freeform_toggle_all_btn)
 
-        scrim.setBackgroundColor(ShadeColors.shadePanelScrimBehind(context))
+        scrim.setBackgroundColor(0x24000000)
         val cardCornerRadiusPx =
             context.resources.getDimensionPixelSize(R.dimen.notification_scrim_corner_radius)
         val cardBlurRadiusPx =
             context.resources.getDimensionPixelSize(R.dimen.max_shade_window_blur_radius)
+        cardGlassDrawable =
+            OpticalGlassCardDrawable(
+                cornerRadiusPx = cardCornerRadiusPx.toFloat(),
+                strokeWidthPx = max(1f, context.resources.displayMetrics.density),
+                isNightMode = ShadeGlassStyle.isNightMode(context),
+            )
 
         // Position top-right dropdown card cleanly below the status bar.
         val metricsBounds = windowManager.currentWindowMetrics.bounds
@@ -645,19 +653,29 @@ constructor(
         val blur = blurDrawable
         val cardBlurRadiusPx =
             context.resources.getDimensionPixelSize(R.dimen.max_shade_window_blur_radius)
+        val isNight = ShadeGlassStyle.isNightMode(context)
         val panelColor =
-            ShadeColors.shadePanel(context, crossWindowBlurEnabled, /* withScrim= */ true)
-        val panelOverlay =
-            (context.getDrawable(R.drawable.bg_freeform_panel_card)?.mutate() as? GradientDrawable)
-                ?.apply { setColor(panelColor) }
+            if (crossWindowBlurEnabled) {
+                ShadeGlassStyle.sidebarCardGlassColor(context)
+            } else {
+                ShadeColors.shadePanel(context, /* blurSupported= */ false, /* withScrim= */ true)
+            }
+        val glassOverlay =
+            cardGlassDrawable?.apply {
+                configure(
+                    fillColor = panelColor,
+                    nightMode = isNight,
+                    opticalFinish = crossWindowBlurEnabled,
+                )
+            }
 
-        if (crossWindowBlurEnabled && blur != null && panelOverlay != null) {
+        if (crossWindowBlurEnabled && blur != null && glassOverlay != null) {
             blur.setBlurRadius(cardBlurRadiusPx)
-            card.background = LayerDrawable(arrayOf(blur, panelOverlay))
+            card.background = LayerDrawable(arrayOf(blur, glassOverlay))
         } else {
             blur?.setBlurRadius(0)
-            if (panelOverlay != null) {
-                card.background = panelOverlay
+            if (glassOverlay != null) {
+                card.background = glassOverlay
             } else {
                 card.setBackgroundColor(panelColor)
             }
@@ -665,14 +683,21 @@ constructor(
 
         val surfaceCardColor =
             if (crossWindowBlurEnabled) {
-                SurfaceEffectColors.surfaceEffect1(context)
+                ShadeGlassStyle.sidebarInnerGlassColor(context)
             } else {
                 context.getColor(com.android.internal.R.color.materialColorSurfaceContainer)
             }
+        val innerStrokePx = max(1, (context.resources.displayMetrics.density * 0.8f + 0.5f).toInt())
+        val innerRimColor = ShadeGlassStyle.glassInnerRimStrokeColor(context)
 
         gridContainerView?.let { container ->
             (container.background?.mutate() as? GradientDrawable)?.let { bg ->
                 bg.setColor(surfaceCardColor)
+                if (crossWindowBlurEnabled) {
+                    bg.setStroke(innerStrokePx, innerRimColor)
+                } else {
+                    bg.setStroke(0, 0)
+                }
                 container.background = bg
             }
         }
@@ -682,6 +707,11 @@ constructor(
             val bg = ripple?.findDrawableByLayerId(android.R.id.background) as? GradientDrawable
             if (ripple != null && bg != null) {
                 bg.setColor(surfaceCardColor)
+                if (crossWindowBlurEnabled) {
+                    bg.setStroke(innerStrokePx, innerRimColor)
+                } else {
+                    bg.setStroke(0, 0)
+                }
                 btn.background = ripple
             }
         }
@@ -699,6 +729,7 @@ constructor(
         emptyView = null
         toggleAllBtn = null
         blurDrawable = null
+        cardGlassDrawable = null
         adapter = null
         isShowing = false
         isDismissing = false

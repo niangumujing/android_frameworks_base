@@ -28,6 +28,7 @@ import com.android.app.tracing.coroutines.launchInTraced
 import com.android.app.tracing.coroutines.launchTraced
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.res.R
+import com.android.systemui.shade.ui.ShadeGlassStyle
 import com.android.systemui.util.children
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
 import com.android.systemui.volume.dialog.sliders.dagger.VolumeDialogSliderComponent
@@ -106,8 +107,8 @@ constructor(
         if (background is LayerDrawable) {
             return
         }
-        val surfaceEffect = background as GradientDrawable
-        val blurDrawable = viewRootImpl.createBackgroundBlurDrawable()
+        val blurDrawable = viewRootImpl?.createBackgroundBlurDrawable() ?: return
+        val surfaceEffect = (background.mutate() as? GradientDrawable) ?: return
         val dialogCornerRadius: Int =
             context.resources.getDimensionPixelSize(
                 R.dimen.volume_dialog_floating_slider_background_corner_radius
@@ -119,7 +120,7 @@ constructor(
     }
 
     private fun View.setIsBlurSupported(supported: Boolean) {
-        val layers = (background as LayerDrawable)
+        val layers = background as? LayerDrawable ?: return
         (layers.getDrawable(0) as BackgroundBlurDrawable).setBlurRadius(
             if (supported) {
                 context.resources.getDimensionPixelSize(
@@ -129,15 +130,17 @@ constructor(
                 0
             }
         )
-        (layers.getDrawable(1) as GradientDrawable).setColor(
-            context.getColor(
-                if (supported) {
-                    R.color.volume_dialog_view_background_blur
-                } else {
-                    R.color.volume_dialog_view_background_blur_fallback
-                }
+        val surfaceBg = layers.getDrawable(1) as GradientDrawable
+        if (supported) {
+            surfaceBg.setColor(ShadeGlassStyle.volumeDialogGlassColor(context))
+            val strokePx = maxOf(1, (context.resources.displayMetrics.density + 0.5f).toInt())
+            surfaceBg.setStroke(strokePx, ShadeGlassStyle.glassRimStrokeColor(context))
+        } else {
+            surfaceBg.setColor(
+                context.getColor(R.color.volume_dialog_view_background_blur_fallback)
             )
-        )
+            surfaceBg.setStroke(0, 0)
+        }
     }
 
     private fun CoroutineScope.bindSlider(

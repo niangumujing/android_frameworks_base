@@ -32,6 +32,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
@@ -107,6 +108,9 @@ import com.android.systemui.qs.tileimpl.QSTileImpl
 import com.android.systemui.qs.ui.composable.QuickSettingsShade
 import com.android.systemui.qs.ui.compose.borderOnFocus
 import com.android.systemui.res.R
+import com.android.systemui.shade.ui.ShadeGlassStyle
+import com.android.systemui.shade.ui.glassOpticalOverlay
+import com.android.systemui.shade.ui.rememberIsGlassBlurEnabled
 import kotlinx.coroutines.CoroutineScope
 import platform.test.motion.compose.values.MotionTestValueKey
 import platform.test.motion.compose.values.motionTestValues
@@ -169,7 +173,9 @@ fun ContentScope.Tile(
                 tile.state.collect { value = it.toIconProvider() }
             }
 
-        val colors = TileDefaults.getColorForState(uiState, iconOnly)
+        val blurEnabled = rememberIsGlassBlurEnabled()
+        val isDark = isSystemInDarkTheme()
+        val colors = TileDefaults.getColorForState(uiState, iconOnly, blurEnabled, isDark)
         val hapticsViewModel: TileHapticsViewModel =
             rememberViewModel(traceName = "TileHapticsViewModel") {
                 tileHapticsViewModelFactory.create(tile)
@@ -224,6 +230,9 @@ fun ContentScope.Tile(
                 shape = tileShape,
                 squishiness = squishiness,
                 hapticsViewModel = hapticsViewModel,
+                isActive = uiState.visualState == STATE_ACTIVE,
+                isDark = isDark,
+                blurEnabled = blurEnabled,
                 modifier =
                     modifier
                         .then(surfaceRevealModifier)
@@ -360,6 +369,9 @@ private fun TileExpandable(
     shape: Shape,
     squishiness: () -> Float,
     hapticsViewModel: TileHapticsViewModel?,
+    isActive: Boolean = false,
+    isDark: Boolean = false,
+    blurEnabled: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable (Expandable) -> Unit,
 ) {
@@ -369,6 +381,12 @@ private fun TileExpandable(
         modifier =
             modifier
                 .clip(shape)
+                .glassOpticalOverlay(
+                    shape = shape,
+                    isActive = isActive,
+                    isDark = isDark,
+                    enabled = blurEnabled,
+                )
                 .motionTestValues { squishiness() exportAs TileMotionTestKeys.Squishness }
                 .verticalSquish(squishiness),
         useModifierBasedImplementation = true,
@@ -413,12 +431,27 @@ fun SmallStaticTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
 ) {
-    val colors = TileDefaults.getColorForState(uiState = uiState, iconOnly = true)
+    val blurEnabled = rememberIsGlassBlurEnabled()
+    val isDark = isSystemInDarkTheme()
+    val colors =
+        TileDefaults.getColorForState(
+            uiState = uiState,
+            iconOnly = true,
+            blurEnabled = blurEnabled,
+            isDark = isDark,
+        )
+    val tileShape = TileDefaults.animateTileShapeAsState(uiState).value
 
     Box(
         modifier
-            .clip(TileDefaults.animateTileShapeAsState(uiState).value)
+            .clip(tileShape)
             .background(colors.background)
+            .glassOpticalOverlay(
+                shape = tileShape,
+                isActive = uiState.visualState == STATE_ACTIVE,
+                isDark = isDark,
+                enabled = blurEnabled,
+            )
             .size(TileHeight)
             .clickable(onClick = onClick)
     ) {
@@ -437,12 +470,27 @@ fun LargeStaticTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
 ) {
-    val colors = TileDefaults.getColorForState(uiState = uiState, iconOnly = false)
+    val blurEnabled = rememberIsGlassBlurEnabled()
+    val isDark = isSystemInDarkTheme()
+    val colors =
+        TileDefaults.getColorForState(
+            uiState = uiState,
+            iconOnly = false,
+            blurEnabled = blurEnabled,
+            isDark = isDark,
+        )
+    val tileShape = TileDefaults.animateTileShapeAsState(uiState).value
 
     Box(
         modifier
-            .clip(TileDefaults.animateTileShapeAsState(uiState).value)
+            .clip(tileShape)
             .background(colors.background)
+            .glassOpticalOverlay(
+                shape = tileShape,
+                isActive = uiState.visualState == STATE_ACTIVE,
+                isDark = isDark,
+                enabled = blurEnabled,
+            )
             .height(TileHeight)
             .clickable(onClick = onClick)
             .largeTilePadding()
@@ -526,48 +574,96 @@ private object TileDefaults {
     /** An active tile uses the active color as background */
     @Composable
     @ReadOnlyComposable
-    fun activeTileColors(): TileColors =
-        TileColors(
-            background = MaterialTheme.colorScheme.primary,
-            iconBackground = MaterialTheme.colorScheme.primary,
+    fun activeTileColors(blurEnabled: Boolean, isDark: Boolean): TileColors {
+        val activeBg =
+            if (blurEnabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = ShadeGlassStyle.qsActiveAlpha(isDark))
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+        return TileColors(
+            background = activeBg,
+            iconBackground = activeBg,
             label = MaterialTheme.colorScheme.onPrimary,
             secondaryLabel = MaterialTheme.colorScheme.onPrimary,
             icon = MaterialTheme.colorScheme.onPrimary,
         )
+    }
 
     /** An active tile with dual target only show the active color on the icon */
     @Composable
     @ReadOnlyComposable
-    fun activeDualTargetTileColors(): TileColors =
-        TileColors(
-            background = LocalAndroidColorScheme.current.surfaceEffect1,
-            iconBackground = MaterialTheme.colorScheme.primary,
+    fun activeDualTargetTileColors(blurEnabled: Boolean, isDark: Boolean): TileColors {
+        val inactiveBg =
+            if (blurEnabled) {
+                LocalAndroidColorScheme.current.surfaceEffect1.copy(
+                    alpha = ShadeGlassStyle.qsInactiveAlpha(isDark)
+                )
+            } else {
+                LocalAndroidColorScheme.current.surfaceEffect1
+            }
+        val activeIconBg =
+            if (blurEnabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = ShadeGlassStyle.qsActiveAlpha(isDark))
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+        return TileColors(
+            background = inactiveBg,
+            iconBackground = activeIconBg,
             label = MaterialTheme.colorScheme.onSurface,
             secondaryLabel = MaterialTheme.colorScheme.onSurface,
             icon = MaterialTheme.colorScheme.onPrimary,
         )
+    }
 
     @Composable
     @ReadOnlyComposable
-    fun inactiveDualTargetTileColors(): TileColors =
-        TileColors(
-            background = LocalAndroidColorScheme.current.surfaceEffect1,
-            iconBackground = LocalAndroidColorScheme.current.surfaceEffect2,
+    fun inactiveDualTargetTileColors(blurEnabled: Boolean, isDark: Boolean): TileColors {
+        val inactiveBg =
+            if (blurEnabled) {
+                LocalAndroidColorScheme.current.surfaceEffect1.copy(
+                    alpha = ShadeGlassStyle.qsInactiveAlpha(isDark)
+                )
+            } else {
+                LocalAndroidColorScheme.current.surfaceEffect1
+            }
+        val iconBg =
+            if (blurEnabled) {
+                LocalAndroidColorScheme.current.surfaceEffect2.copy(
+                    alpha = if (isDark) 0.18f else 0.34f
+                )
+            } else {
+                LocalAndroidColorScheme.current.surfaceEffect2
+            }
+        return TileColors(
+            background = inactiveBg,
+            iconBackground = iconBg,
             label = MaterialTheme.colorScheme.onSurface,
             secondaryLabel = MaterialTheme.colorScheme.onSurface,
             icon = MaterialTheme.colorScheme.onSurface,
         )
+    }
 
     @Composable
     @ReadOnlyComposable
-    fun inactiveTileColors(): TileColors =
-        TileColors(
-            background = LocalAndroidColorScheme.current.surfaceEffect1,
+    fun inactiveTileColors(blurEnabled: Boolean, isDark: Boolean): TileColors {
+        val inactiveBg =
+            if (blurEnabled) {
+                LocalAndroidColorScheme.current.surfaceEffect1.copy(
+                    alpha = ShadeGlassStyle.qsInactiveAlpha(isDark)
+                )
+            } else {
+                LocalAndroidColorScheme.current.surfaceEffect1
+            }
+        return TileColors(
+            background = inactiveBg,
             iconBackground = Color.Transparent,
             label = MaterialTheme.colorScheme.onSurface,
             secondaryLabel = MaterialTheme.colorScheme.onSurface,
             icon = MaterialTheme.colorScheme.onSurface,
         )
+    }
 
     @Composable
     @ReadOnlyComposable
@@ -585,21 +681,26 @@ private object TileDefaults {
 
     @Composable
     @ReadOnlyComposable
-    fun getColorForState(uiState: TileUiState, iconOnly: Boolean): TileColors {
+    fun getColorForState(
+        uiState: TileUiState,
+        iconOnly: Boolean,
+        blurEnabled: Boolean = false,
+        isDark: Boolean = false,
+    ): TileColors {
         return when (uiState.visualState) {
             STATE_ACTIVE -> {
                 if (uiState.handlesToggleClick && !iconOnly) {
-                    activeDualTargetTileColors()
+                    activeDualTargetTileColors(blurEnabled, isDark)
                 } else {
-                    activeTileColors()
+                    activeTileColors(blurEnabled, isDark)
                 }
             }
 
             STATE_INACTIVE -> {
                 if (uiState.handlesToggleClick && !iconOnly) {
-                    inactiveDualTargetTileColors()
+                    inactiveDualTargetTileColors(blurEnabled, isDark)
                 } else {
-                    inactiveTileColors()
+                    inactiveTileColors(blurEnabled, isDark)
                 }
             }
 

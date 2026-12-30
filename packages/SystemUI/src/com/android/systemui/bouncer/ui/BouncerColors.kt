@@ -17,17 +17,28 @@
 package com.android.systemui.bouncer.ui
 
 import android.content.Context
+import com.android.internal.graphics.ColorUtils
 import com.android.systemui.Flags
 import com.android.systemui.bouncer.shared.constants.KeyguardBouncerConstants.ColorId.NUM_PAD_BACKGROUND
 import com.android.systemui.common.shared.colors.SurfaceEffectColors
 import com.android.systemui.res.R.color
 import com.android.systemui.shade.ui.ShadeColors
+import com.android.systemui.shade.ui.ShadeGlassStyle
 
 object BouncerColors {
     @JvmStatic
     fun Context.surfaceColor(blurSupported: Boolean): Int {
         return if (blurSupported) {
-            ShadeColors.shadePanel(context = this, blurSupported = blurSupported, withScrim = true)
+            val base =
+                ShadeColors.shadePanel(
+                    context = this,
+                    blurSupported = blurSupported,
+                    withScrim = true,
+                )
+            val alpha =
+                if (ShadeGlassStyle.isNightMode(this)) ShadeGlassStyle.BOUNCER_SURFACE_ALPHA_DARK
+                else ShadeGlassStyle.BOUNCER_SURFACE_ALPHA_LIGHT
+            ColorUtils.setAlphaComponent(base, alpha)
         } else {
             getColor(color.bouncer_fallback_bg)
         }

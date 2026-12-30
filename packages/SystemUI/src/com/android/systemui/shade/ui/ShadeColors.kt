@@ -32,14 +32,25 @@ object ShadeColors {
     @JvmStatic
     fun shadePanel(context: Context, blurSupported: Boolean, withScrim: Boolean): Int {
         return if (blurSupported) {
-            if (withScrim) {
-                ColorUtils.compositeColors(
-                    shadePanelStandard(context),
-                    shadePanelScrimBehind(context),
-                )
-            } else {
-                shadePanelStandard(context)
-            }
+            val base =
+                if (withScrim) {
+                    ColorUtils.compositeColors(
+                        shadePanelStandard(context),
+                        shadePanelScrimBehind(context),
+                    )
+                } else {
+                    shadePanelStandard(context)
+                }
+            val night = ShadeGlassStyle.isNightMode(context)
+            val alpha =
+                if (withScrim) {
+                    if (night) ShadeGlassStyle.SHADE_PANEL_WITH_SCRIM_ALPHA_DARK
+                    else ShadeGlassStyle.SHADE_PANEL_WITH_SCRIM_ALPHA_LIGHT
+                } else {
+                    if (night) ShadeGlassStyle.SHADE_PANEL_NO_SCRIM_ALPHA_DARK
+                    else ShadeGlassStyle.SHADE_PANEL_NO_SCRIM_ALPHA_LIGHT
+                }
+            ColorUtils.setAlphaComponent(base, alpha)
         } else {
             shadePanelFallback(context)
         }
@@ -101,9 +112,12 @@ object ShadeColors {
 
     @JvmStatic
     private fun notificationScrimStandard(context: Context): Int {
+        val alpha =
+            if (ShadeGlassStyle.isNightMode(context)) ShadeGlassStyle.NOTIF_SCRIM_ALPHA_DARK
+            else ShadeGlassStyle.NOTIF_SCRIM_ALPHA_LIGHT
         return ColorUtils.setAlphaComponent(
             context.getColor(R.color.notification_scrim_base),
-            (0.5f * 255).toInt(),
+            alpha,
         )
     }
 

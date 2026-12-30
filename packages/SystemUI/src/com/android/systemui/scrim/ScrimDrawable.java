@@ -23,11 +23,13 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Xfermode;
 import android.graphics.drawable.Drawable;
 import android.view.animation.DecelerateInterpolator;
@@ -44,8 +46,13 @@ public class ScrimDrawable extends Drawable {
 
     private boolean mShouldUseLargeScreenSize;
     private final Paint mPaint;
+    private final Paint mGlassSheenPaint;
+    private final Paint mGlassRimPaint;
     private final Path mPath = new Path();
     private final RectF mBoundsRectF = new RectF();
+    private float mCachedShaderTop = Float.NaN;
+    private float mCachedShaderBottom = Float.NaN;
+    private boolean mCachedShaderLight = false;
 
     private int mAlpha = 255;
     private int mMainColor;
@@ -60,6 +67,11 @@ public class ScrimDrawable extends Drawable {
     public ScrimDrawable() {
         mPaint = new Paint();
         mPaint.setStyle(Paint.Style.FILL);
+        mGlassSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        mGlassSheenPaint.setStyle(Paint.Style.FILL);
+        mGlassRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        mGlassRimPaint.setStyle(Paint.Style.STROKE);
+        mGlassRimPaint.setStrokeWidth(3f); // ~1dp at 480dpi
         mShouldUseLargeScreenSize = false;
     }
 
@@ -255,11 +267,57 @@ public class ScrimDrawable extends Drawable {
                         mBoundsRectF.right, mBoundsRectF.bottom - bottomEdgeRadius);
                 mPath.close();
                 canvas.drawPath(mPath, mPaint);
+                drawNotificationSheetGlassFinish(canvas);
             }
         } else {
             canvas.drawRect(getBounds().left, getBounds().top, getBounds().right,
                     getBounds().bottom, mPaint);
         }
+    }
+
+    private void drawNotificationSheetGlassFinish(@NonNull Canvas canvas) {
+        // Apply delicate optical sheen and directional luminous rim only in translucent glass mode.
+        if (mAlpha <= 0 || mAlpha >= 245) {
+            return;
+        }
+        final float top = mBoundsRectF.top;
+        final float bottom = mBoundsRectF.bottom;
+        if (bottom <= top || mBoundsRectF.width() <= 0f) {
+            return;
+        }
+        final boolean isLight = ColorUtils.calculateLuminance(mMainColor) >= 0.35;
+        if (top != mCachedShaderTop || bottom != mCachedShaderBottom
+                || isLight != mCachedShaderLight) {
+            mCachedShaderTop = top;
+            mCachedShaderBottom = bottom;
+            mCachedShaderLight = isLight;
+            final float sheenBottom = top + Math.min((bottom - top) * 0.22f, 260f);
+            mGlassSheenPaint.setShader(new LinearGradient(
+                    0f, top, 0f, sheenBottom,
+                    new int[] { isLight ? 0x22FFFFFF : 0x14FFFFFF, 0x00FFFFFF },
+                    new float[] { 0f, 1f },
+                    Shader.TileMode.CLAMP));
+            mGlassRimPaint.setShader(new LinearGradient(
+                    0f, top, 0f, bottom,
+                    isLight
+                            ? new int[] { 0x6EFFFFFF, 0x26FFFFFF, 0x10FFFFFF }
+                            : new int[] { 0x38FFFFFF, 0x14FFFFFF, 0x08FFFFFF },
+                    new float[] { 0f, 0.35f, 1f },
+                    Shader.TileMode.CLAMP));
+        }
+        // Scale smoothly with shade expansion progress (mAlpha hits ~41-46 when fully expanded).
+        final float visibilityScale = Math.min(1f, mAlpha / 40f);
+        final int overlayAlpha = Math.round(visibilityScale * 255f);
+        if (overlayAlpha <= 0) {
+            return;
+        }
+        mGlassSheenPaint.setAlpha(overlayAlpha);
+        mGlassRimPaint.setAlpha(overlayAlpha);
+        canvas.save();
+        canvas.clipPath(mPath);
+        canvas.drawRect(mBoundsRectF, mGlassSheenPaint);
+        canvas.drawPath(mPath, mGlassRimPaint);
+        canvas.restore();
     }
 
     @Override

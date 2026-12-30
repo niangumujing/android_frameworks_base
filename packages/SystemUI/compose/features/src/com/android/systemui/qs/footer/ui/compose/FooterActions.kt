@@ -34,6 +34,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -107,6 +108,9 @@ import com.android.systemui.qs.shared.ui.QuickSettings
 import com.android.systemui.qs.ui.composable.QuickSettingsTheme
 import com.android.systemui.qs.ui.compose.borderOnFocus
 import com.android.systemui.res.R
+import com.android.systemui.shade.ui.ShadeGlassStyle
+import com.android.systemui.shade.ui.glassOpticalOverlay
+import com.android.systemui.shade.ui.rememberIsGlassBlurEnabled
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -386,12 +390,18 @@ private fun IconButton(
     useModifierBasedExpandable: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val colors = buttonColorsForModel(model)
+    val blurEnabled = rememberIsGlassBlurEnabled()
+    val isDark = isSystemInDarkTheme()
+    val colors = buttonColorsForModel(model, blurEnabled, isDark)
+    val isActive = model is FooterActionsButtonViewModel.PowerActionViewModel
     CircleExpandable(
         color = colors.background,
         onClick = model.onClick,
         modifier = modifier,
         useModifierBasedImplementation = useModifierBasedExpandable,
+        isActiveGlass = isActive,
+        isDark = isDark,
+        glassOverlayEnabled = notificationShadeBlur() && blurEnabled,
     ) {
         FooterIcon(model.icon, Modifier.size(20.dp), colors.icon)
     }
@@ -426,13 +436,17 @@ private fun NumberButton(
     // dot".
     val interactionSource = remember { MutableInteractionSource() }
 
-    val colors = numberButtonColors()
+    val blurEnabled = rememberIsGlassBlurEnabled()
+    val isDark = isSystemInDarkTheme()
+    val colors = numberButtonColors(blurEnabled, isDark)
     CircleExpandable(
         color = colors.background,
         onClick = onClick,
         interactionSource = interactionSource,
         modifier = modifier,
         useModifierBasedImplementation = useModifierBasedExpandable,
+        isDark = isDark,
+        glassOverlayEnabled = notificationShadeBlur() && blurEnabled,
     ) {
         Box(Modifier.size(FooterButtonHeight)) {
             Box(
@@ -470,6 +484,9 @@ private fun CircleExpandable(
     onClick: ((Expandable) -> Unit)? = null,
     interactionSource: MutableInteractionSource? = null,
     useModifierBasedImplementation: Boolean,
+    isActiveGlass: Boolean = false,
+    isDark: Boolean = false,
+    glassOverlayEnabled: Boolean = false,
     content: @Composable (Expandable) -> Unit,
 ) {
     Expandable(
@@ -480,10 +497,17 @@ private fun CircleExpandable(
         onClick = onClick,
         interactionSource = interactionSource,
         modifier =
-            modifier.borderOnFocus(
-                color = MaterialTheme.colorScheme.secondary,
-                cornerSize = CornerSize(percent = 50),
-            ),
+            modifier
+                .borderOnFocus(
+                    color = MaterialTheme.colorScheme.secondary,
+                    cornerSize = CornerSize(percent = 50),
+                )
+                .glassOpticalOverlay(
+                    shape = CircleShape,
+                    isActive = isActiveGlass,
+                    isDark = isDark,
+                    enabled = glassOverlayEnabled,
+                ),
         useModifierBasedImplementation = useModifierBasedImplementation,
         content = content,
     )
@@ -510,7 +534,9 @@ private fun TextButton(
     useModifierBasedExpandable: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val colors = textButtonColors()
+    val blurEnabled = rememberIsGlassBlurEnabled()
+    val isDark = isSystemInDarkTheme()
+    val colors = textButtonColors(blurEnabled, isDark)
     CircleExpandable(
         color = colors.background,
         contentColor = colors.content,
@@ -518,6 +544,8 @@ private fun TextButton(
         modifier = modifier.padding(horizontal = 4.dp),
         onClick = onClick,
         useModifierBasedImplementation = useModifierBasedExpandable,
+        isDark = isDark,
+        glassOverlayEnabled = notificationShadeBlur() && blurEnabled,
     ) {
         Row(
             Modifier.padding(horizontal = dimensionResource(R.dimen.qs_footer_padding)),
@@ -625,9 +653,12 @@ private fun Modifier.animatedScaledHeight(scale: () -> Float): Modifier {
 
 @Composable
 @ReadOnlyComposable
-private fun textButtonColors(): TextButtonColors {
+private fun textButtonColors(
+    blurEnabled: Boolean = false,
+    isDark: Boolean = false,
+): TextButtonColors {
     return if (notificationShadeBlur()) {
-        FooterActionsDefaults.blurTextButtonColors()
+        FooterActionsDefaults.blurTextButtonColors(blurEnabled, isDark)
     } else {
         FooterActionsDefaults.textButtonColors()
     }
@@ -635,9 +666,12 @@ private fun textButtonColors(): TextButtonColors {
 
 @Composable
 @ReadOnlyComposable
-private fun numberButtonColors(): TextButtonColors {
+private fun numberButtonColors(
+    blurEnabled: Boolean = false,
+    isDark: Boolean = false,
+): TextButtonColors {
     return if (notificationShadeBlur()) {
-        FooterActionsDefaults.blurTextButtonColors()
+        FooterActionsDefaults.blurTextButtonColors(blurEnabled, isDark)
     } else {
         FooterActionsDefaults.numberButtonColors()
     }
@@ -645,15 +679,19 @@ private fun numberButtonColors(): TextButtonColors {
 
 @Composable
 @ReadOnlyComposable
-private fun buttonColorsForModel(footerAction: FooterActionsButtonViewModel): ButtonColors {
+private fun buttonColorsForModel(
+    footerAction: FooterActionsButtonViewModel,
+    blurEnabled: Boolean = false,
+    isDark: Boolean = false,
+): ButtonColors {
     return if (notificationShadeBlur()) {
         when (footerAction) {
             is FooterActionsButtonViewModel.PowerActionViewModel ->
-                FooterActionsDefaults.activeButtonColors()
+                FooterActionsDefaults.activeButtonColors(blurEnabled, isDark)
             is FooterActionsButtonViewModel.SettingsActionViewModel ->
-                FooterActionsDefaults.inactiveButtonColors()
+                FooterActionsDefaults.inactiveButtonColors(blurEnabled, isDark)
             is FooterActionsButtonViewModel.UserSwitcherViewModel ->
-                FooterActionsDefaults.userSwitcherButtonColors()
+                FooterActionsDefaults.userSwitcherButtonColors(blurEnabled, isDark)
         }
     } else {
         ButtonColors(
@@ -678,36 +716,70 @@ private object FooterActionsDefaults {
 
     @Composable
     @ReadOnlyComposable
-    fun activeButtonColors(): ButtonColors =
-        ButtonColors(
+    fun activeButtonColors(blurEnabled: Boolean, isDark: Boolean): ButtonColors {
+        val bg =
+            if (blurEnabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = ShadeGlassStyle.qsActiveAlpha(isDark))
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+        return ButtonColors(
             icon = MaterialTheme.colorScheme.onPrimary,
-            background = MaterialTheme.colorScheme.primary,
+            background = bg,
         )
+    }
 
     @Composable
     @ReadOnlyComposable
-    fun inactiveButtonColors(): ButtonColors =
-        ButtonColors(
+    fun inactiveButtonColors(blurEnabled: Boolean, isDark: Boolean): ButtonColors {
+        val bg =
+            if (blurEnabled) {
+                LocalAndroidColorScheme.current.surfaceEffect1.copy(
+                    alpha = ShadeGlassStyle.qsInactiveAlpha(isDark)
+                )
+            } else {
+                LocalAndroidColorScheme.current.surfaceEffect1
+            }
+        return ButtonColors(
             icon = MaterialTheme.colorScheme.onSurface,
-            background = LocalAndroidColorScheme.current.surfaceEffect1,
+            background = bg,
         )
+    }
 
     @Composable
     @ReadOnlyComposable
-    fun userSwitcherButtonColors(): ButtonColors =
-        ButtonColors(
+    fun userSwitcherButtonColors(blurEnabled: Boolean, isDark: Boolean): ButtonColors {
+        val bg =
+            if (blurEnabled) {
+                LocalAndroidColorScheme.current.surfaceEffect1.copy(
+                    alpha = ShadeGlassStyle.qsInactiveAlpha(isDark)
+                )
+            } else {
+                LocalAndroidColorScheme.current.surfaceEffect1
+            }
+        return ButtonColors(
             icon = Color.Unspecified,
-            background = LocalAndroidColorScheme.current.surfaceEffect1,
+            background = bg,
         )
+    }
 
     @Composable
     @ReadOnlyComposable
-    fun blurTextButtonColors(): TextButtonColors =
-        TextButtonColors(
+    fun blurTextButtonColors(blurEnabled: Boolean, isDark: Boolean): TextButtonColors {
+        val bg =
+            if (blurEnabled) {
+                LocalAndroidColorScheme.current.surfaceEffect1.copy(
+                    alpha = ShadeGlassStyle.qsInactiveAlpha(isDark)
+                )
+            } else {
+                LocalAndroidColorScheme.current.surfaceEffect1
+            }
+        return TextButtonColors(
             content = MaterialTheme.colorScheme.onSurface,
-            background = LocalAndroidColorScheme.current.surfaceEffect1,
+            background = bg,
             border = null,
         )
+    }
 
     @Composable
     @ReadOnlyComposable

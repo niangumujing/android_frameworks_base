@@ -42,9 +42,9 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 
 import com.android.internal.graphics.ColorUtils;
-import com.android.systemui.common.shared.colors.SurfaceEffectColors;
 import com.android.systemui.res.R;
 import com.android.systemui.scene.shared.flag.SceneContainerFlag;
+import com.android.systemui.shade.ui.ShadeGlassStyle;
 import com.android.systemui.statusbar.notification.ColorUpdateLogger;
 import com.android.systemui.statusbar.notification.row.FooterViewButton;
 import com.android.systemui.statusbar.notification.row.StackScrollerDecorView;
@@ -317,7 +317,7 @@ public class FooterView extends StackScrollerDecorView {
             if (notificationShadeBlur()) {
                 if (mIsBlurSupported) {
                     Color backgroundColor = Color.valueOf(
-                            SurfaceEffectColors.surfaceEffect1(getContext()));
+                            ShadeGlassStyle.notificationCardGlassColor(getContext()));
                     scHigh = ColorUtils.setAlphaComponent(backgroundColor.toArgb(), 0xFF);
                     // Apply alpha on background drawables.
                     int backgroundAlpha = (int) (backgroundColor.alpha() * 0xFF);

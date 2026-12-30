@@ -16,7 +16,7 @@
 
 package com.android.systemui.volume.dialog.sliders.ui.viewmodel
 
-import com.android.systemui.shared.system.BlurUtils.isVolumeAndPowerBlurEnabled
+import com.android.systemui.shared.system.BlurUtils.supportsBlursOnWindows
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialog
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
 import com.android.systemui.volume.dialog.domain.interactor.ExpandedAudioTileDetailsFeatureInteractor
@@ -45,8 +45,9 @@ constructor(
     // Use horizontal volume dialog if the audio tile details view is enabled
     val isVolumeDialogVertical = !expandedAudioTileDetailsFeatureInteractor.isEnabled()
 
-    // Show blur if the flag is enabled and the volume dialog is vertical
-    val showBlur = isVolumeAndPowerBlurEnabled() && isVolumeDialogVertical
+    // Show blur when the device supports window blurs and the volume dialog is vertical
+    // (windowRootViewBlurInteractor handles live blur-off / Battery Saver fallback dynamically)
+    val showBlur = supportsBlursOnWindows() && isVolumeDialogVertical
 
     val sliders: Flow<VolumeDialogSliderUiModel> =
         slidersInteractor.sliders

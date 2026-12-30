@@ -40,6 +40,7 @@ import com.android.app.tracing.coroutines.launchTraced
 import com.android.internal.R as internalR
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.res.R
+import com.android.systemui.shade.ui.ShadeGlassStyle
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
 import com.android.systemui.volume.dialog.ringer.ui.util.VolumeDialogRingerDrawerTransitionListener
 import com.android.systemui.volume.dialog.ringer.ui.util.updateCloseState
@@ -193,20 +194,25 @@ constructor(
 
                         // Set up view background and visibility
                         drawerContainer.visibility = View.VISIBLE
-                        if (viewModel.showBlur) {
-                            val layers = (volumeDialogBackgroundView.background as LayerDrawable)
-                            val blurDrawable = layers.getDrawable(0) as BackgroundBlurDrawable
+                        val bgLayers =
+                            if (viewModel.showBlur) {
+                                volumeDialogBackgroundView.background as? LayerDrawable
+                            } else {
+                                null
+                            }
+                        if (bgLayers != null) {
+                            val blurDrawable = bgLayers.getDrawable(0) as BackgroundBlurDrawable
                             blurDrawable.setCornerRadius(
                                 0f,
                                 0f,
                                 bottomDefaultRadius,
                                 bottomDefaultRadius,
                             )
-                            (layers.getDrawable(1) as GradientDrawable).cornerRadii =
+                            (bgLayers.getDrawable(1) as GradientDrawable).cornerRadii =
                                 bottomCornerRadii
                         } else {
-                            (volumeDialogBackgroundView.background as GradientDrawable)
-                                .cornerRadii = bottomCornerRadii
+                            (volumeDialogBackgroundView.background as? GradientDrawable)
+                                ?.cornerRadii = bottomCornerRadii
                         }
                         when (uiModel.drawerState) {
                             is RingerDrawerState.Initial -> {
@@ -300,13 +306,18 @@ constructor(
                     }
                     is RingerViewModelState.Unavailable -> {
                         drawerContainer.visibility = View.GONE
-                        if (viewModel.showBlur) {
-                            val layers = (volumeDialogBackgroundView.background as LayerDrawable)
-                            val blurDrawable = layers.getDrawable(0) as BackgroundBlurDrawable
+                        val bgLayers =
+                            if (viewModel.showBlur) {
+                                volumeDialogBackgroundView.background as? LayerDrawable
+                            } else {
+                                null
+                            }
+                        if (bgLayers != null) {
+                            val blurDrawable = bgLayers.getDrawable(0) as BackgroundBlurDrawable
                             blurDrawable.setCornerRadius(volumeDialogBgFullRadius.toFloat())
-                            (layers.getDrawable(1) as GradientDrawable).cornerRadius =
+                            (bgLayers.getDrawable(1) as GradientDrawable).cornerRadius =
                                 volumeDialogBgFullRadius.toFloat()
-                        } else {
+                        } else if (!viewModel.showBlur) {
                             if (viewModel.isVolumeDialogVertical) {
                                 volumeDialogBackgroundView.setBackgroundResource(
                                     R.drawable.volume_dialog_background
@@ -325,7 +336,7 @@ constructor(
 
     private fun View.setIsBlurSupported(supported: Boolean) {
         if (viewModel.showBlur) {
-            val layers = (background as LayerDrawable)
+            val layers = background as? LayerDrawable ?: return
             (layers.getDrawable(0) as BackgroundBlurDrawable).setBlurRadius(
                 if (supported) {
                     context.resources.getDimensionPixelSize(
@@ -335,12 +346,17 @@ constructor(
                     0
                 }
             )
-            (layers.getDrawable(1) as GradientDrawable).setColor(
-                context.getColor(
-                    if (supported) R.color.volume_dialog_view_background_blur
-                    else R.color.volume_dialog_view_background_blur_fallback
+            val surfaceBg = layers.getDrawable(1) as GradientDrawable
+            if (supported) {
+                surfaceBg.setColor(ShadeGlassStyle.volumeDialogGlassColor(context))
+                val strokePx = maxOf(1, (context.resources.displayMetrics.density + 0.5f).toInt())
+                surfaceBg.setStroke(strokePx, ShadeGlassStyle.glassRimStrokeColor(context))
+            } else {
+                surfaceBg.setColor(
+                    context.getColor(R.color.volume_dialog_view_background_blur_fallback)
                 )
-            )
+                surfaceBg.setStroke(0, 0)
+            }
         }
     }
 
@@ -557,21 +573,24 @@ constructor(
 
     private fun View.applyCorners(fullRadius: Int, diff: Int, progress: Float) {
         val radius = fullRadius - progress * diff
-        if (viewModel.showBlur) {
-            val layers = (background as LayerDrawable)
+        val layers = if (viewModel.showBlur) background as? LayerDrawable else null
+        if (layers != null) {
             (layers.getDrawable(0) as BackgroundBlurDrawable).setCornerRadius(radius)
             (layers.getDrawable(1) as GradientDrawable).cornerRadius = radius
         } else {
-            (background as GradientDrawable).cornerRadius = radius
+            (background as? GradientDrawable)?.cornerRadius = radius
         }
         background.invalidateSelf()
     }
 
     private fun View.updateBackground() {
         if (viewModel.showBlur && background is GradientDrawable) {
-            val surfaceEffect = background as GradientDrawable
-
-            val blurDrawable = viewRootImpl.createBackgroundBlurDrawable()
+            val blurDrawable = viewRootImpl?.createBackgroundBlurDrawable()
+            if (blurDrawable == null) {
+                background = background.mutate()
+                return
+            }
+            val surfaceEffect = background.mutate() as GradientDrawable
             val dialogCornerRadius: Int =
                 context.resources.getDimensionPixelSize(
                     R.dimen.volume_dialog_background_corner_radius

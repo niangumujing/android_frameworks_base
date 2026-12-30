@@ -23,9 +23,14 @@ import static com.android.systemui.util.ColorUtilKt.hexColorString;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
@@ -41,8 +46,8 @@ import androidx.annotation.VisibleForTesting;
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
 import com.android.internal.util.ContrastColorUtil;
 import com.android.systemui.Dumpable;
-import com.android.systemui.common.shared.colors.SurfaceEffectColors;
 import com.android.systemui.res.R;
+import com.android.systemui.shade.ui.ShadeGlassStyle;
 import com.android.systemui.statusbar.notification.shared.NotificationAddXOnHoverToDismiss;
 import com.android.systemui.util.Assert;
 import com.android.systemui.util.DrawableDumpKt;
@@ -78,6 +83,17 @@ public class NotificationBackgroundView extends View implements Dumpable,
     private final ColorStateList mLightColoredStatefulColors;
     private final ColorStateList mDarkColoredStatefulColors;
     private int mNormalColor;
+    private final Paint mGlassSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mGlassRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path mGlassClipPath = new Path();
+    private final Path mGlassRimPath = new Path();
+    private final RectF mGlassRectF = new RectF();
+    private final RectF mGlassRimRectF = new RectF();
+    private final float[] mGlassRimRadii = new float[8];
+    private final float mGlassStrokeWidthPx;
+    private int mCachedGlassTop = Integer.MIN_VALUE;
+    private int mCachedGlassBottom = Integer.MIN_VALUE;
+    private boolean mCachedGlassNight = false;
     private final int convexR = 9;
     private final int concaveR = 22;
     private BackgroundBlurDrawable mBackgroundBlurDrawable;
@@ -96,12 +112,16 @@ public class NotificationBackgroundView extends View implements Dumpable,
         mDarkColoredStatefulColors = getResources().getColorStateList(
                 R.color.notification_state_color_dark);
         if (notificationRowTransparency()) {
-            mNormalColor = SurfaceEffectColors.surfaceEffect1(getContext());
+            mNormalColor = ShadeGlassStyle.notificationCardGlassColor(getContext());
         } else  {
             mNormalColor = mContext.getColor(
                     com.android.internal.R.color.materialColorSurfaceContainerHigh);
         }
         mFocusOverlayStroke = getResources().getDimension(R.dimen.notification_focus_stroke_width);
+        mGlassStrokeWidthPx = Math.max(1f, getResources().getDisplayMetrics().density);
+        mGlassSheenPaint.setStyle(Paint.Style.FILL);
+        mGlassRimPaint.setStyle(Paint.Style.STROKE);
+        mGlassRimPaint.setStrokeWidth(mGlassStrokeWidthPx);
     }
 
     @Override
@@ -132,6 +152,9 @@ public class NotificationBackgroundView extends View implements Dumpable,
                     draw(canvas, mBackgroundBlurDrawable);
                 } else {
                     draw(canvas, mBackground);
+                    if (mBackground != null) {
+                        drawGlassOpticalOverlay(canvas, mBackground.getBounds());
+                    }
                 }
                 canvas.restore();
                 return;
@@ -152,10 +175,75 @@ public class NotificationBackgroundView extends View implements Dumpable,
             } else if (mBackground != null) {
                 mBackground.setBounds(backgroundBounds);
                 mBackground.draw(canvas);
+                drawGlassOpticalOverlay(canvas, backgroundBounds);
             }
 
             canvas.restore();
         }
+    }
+
+    private void drawGlassOpticalOverlay(@NonNull Canvas canvas, @Nullable Rect bounds) {
+        if (!notificationRowTransparency()
+                || mExpandAnimationRunning
+                || bounds == null
+                || bounds.width() <= 0
+                || bounds.height() <= 0
+                || mDrawableAlpha <= 0) {
+            return;
+        }
+        final int tintAlpha = Color.alpha(mTintColor);
+        // Only paint glass sheen/rim on translucent unlocked-shade cards (opaque lockscreen/HUN
+        // and blur-disabled fallback cards have tintAlpha == 255).
+        if (tintAlpha <= 0 || tintAlpha >= 245) {
+            return;
+        }
+        final boolean isNight = ShadeGlassStyle.isNightMode(getContext());
+        if (bounds.top != mCachedGlassTop || bounds.bottom != mCachedGlassBottom
+                || isNight != mCachedGlassNight) {
+            mCachedGlassTop = bounds.top;
+            mCachedGlassBottom = bounds.bottom;
+            mCachedGlassNight = isNight;
+            final float top = bounds.top;
+            final float bottom = bounds.bottom;
+            final float sheenBottom = top + (bottom - top) * 0.38f;
+            mGlassSheenPaint.setShader(new LinearGradient(
+                    0f, top, 0f, sheenBottom,
+                    new int[] { isNight ? 0x16FFFFFF : 0x24FFFFFF, 0x00FFFFFF },
+                    new float[] { 0f, 1f },
+                    Shader.TileMode.CLAMP));
+            mGlassRimPaint.setShader(new LinearGradient(
+                    0f, top, 0f, bottom,
+                    isNight
+                            ? new int[] { 0x36FFFFFF, 0x16FFFFFF, 0x0AFFFFFF }
+                            : new int[] { 0x68FFFFFF, 0x24FFFFFF, 0x12FFFFFF },
+                    new float[] { 0f, 0.45f, 1f },
+                    Shader.TileMode.CLAMP));
+        }
+
+        mGlassSheenPaint.setAlpha(mDrawableAlpha);
+        mGlassRimPaint.setAlpha(mDrawableAlpha);
+
+        mGlassRectF.set(bounds);
+        final float halfStroke = mGlassStrokeWidthPx * 0.5f;
+        mGlassRimRectF.set(
+                mGlassRectF.left + halfStroke,
+                mGlassRectF.top + halfStroke,
+                mGlassRectF.right - halfStroke,
+                mGlassRectF.bottom - halfStroke);
+        for (int i = 0; i < 8; i++) {
+            mGlassRimRadii[i] = Math.max(0f, mCornerRadii[i] - halfStroke);
+        }
+
+        mGlassClipPath.reset();
+        mGlassClipPath.addRoundRect(mGlassRectF, mCornerRadii, Path.Direction.CW);
+        mGlassRimPath.reset();
+        mGlassRimPath.addRoundRect(mGlassRimRectF, mGlassRimRadii, Path.Direction.CW);
+
+        canvas.save();
+        canvas.clipPath(mGlassClipPath);
+        canvas.drawRect(mGlassRectF, mGlassSheenPaint);
+        canvas.restore();
+        canvas.drawPath(mGlassRimPath, mGlassRimPaint);
     }
 
     private Path calculateDismissButtonCutoutPath(Rect backgroundBounds) {

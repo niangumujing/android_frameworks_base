@@ -33,6 +33,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -117,6 +119,9 @@ import com.android.systemui.haptics.slider.compose.ui.SliderHapticsViewModel
 import com.android.systemui.lifecycle.rememberViewModel
 import com.android.systemui.qs.ui.compose.borderOnFocus
 import com.android.systemui.res.R
+import com.android.systemui.shade.ui.ShadeGlassStyle
+import com.android.systemui.shade.ui.glassOpticalOverlay
+import com.android.systemui.shade.ui.rememberIsGlassBlurEnabled
 import com.android.systemui.util.policy.PolicyRestriction
 import lineageos.providers.LineageSettings
 import platform.test.motion.compose.values.MotionTestValueKey
@@ -162,7 +167,24 @@ fun BrightnessSlider(
                 SeekableSliderTrackerConfig(),
             )
         }
-    val colors = SystemUISliderColors.Defaults
+    val blurEnabled = rememberIsGlassBlurEnabled()
+    val isDark = isSystemInDarkTheme()
+    val baseColors = SystemUISliderColors.Defaults
+    val colors =
+        if (blurEnabled) {
+            baseColors.copy(
+                activeTrackColor =
+                    MaterialTheme.colorScheme.primary.copy(
+                        alpha = ShadeGlassStyle.qsActiveAlpha(isDark)
+                    ),
+                inactiveTrackColor =
+                    LocalAndroidColorScheme.current.surfaceEffect1.copy(
+                        alpha = ShadeGlassStyle.qsInactiveAlpha(isDark)
+                    ),
+            )
+        } else {
+            baseColors
+        }
 
     // The value state is recreated every time gammaValue changes, so we recreate this derivedState
     // We have to use value as that's the value that changes when the user is dragging (gammaValue
@@ -326,6 +348,12 @@ fun BrightnessSlider(
                                 BrightnessSliderMotionTestKeys.InactiveIconAlpha
                         }
                         .height(dimensions.trackHeight)
+                        .glassOpticalOverlay(
+                            shape = RoundedCornerShape(SliderTrackRoundedCorner),
+                            isActive = false,
+                            isDark = isDark,
+                            enabled = blurEnabled,
+                        )
                         .drawWithContent {
                             drawContent()
 
@@ -372,7 +400,12 @@ fun BrightnessSlider(
 
         if (hasAutoBrightness && showAutoBrightness) {
             Spacer(modifier = Modifier.width(10.dp))
-            drawAutoBrightnessButton(autoMode = autoMode, onIconClick = onIconClick)
+            drawAutoBrightnessButton(
+                autoMode = autoMode,
+                blurEnabled = blurEnabled,
+                isDark = isDark,
+                onIconClick = onIconClick,
+            )
         }
     }
 
@@ -415,14 +448,28 @@ private fun readShowAutoBrightness(cr: ContentResolver): Boolean =
 @Composable
 private fun drawAutoBrightnessButton(
     autoMode: Boolean,
+    blurEnabled: Boolean,
+    isDark: Boolean,
     onIconClick: suspend () -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
     val backgroundColor by animateColorAsState(
         targetValue = if (autoMode) {
-            MaterialTheme.colorScheme.primary
+            if (blurEnabled) {
+                MaterialTheme.colorScheme.primary.copy(
+                    alpha = ShadeGlassStyle.qsActiveAlpha(isDark)
+                )
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
         } else {
-            LocalAndroidColorScheme.current.surfaceEffect1
+            if (blurEnabled) {
+                LocalAndroidColorScheme.current.surfaceEffect1.copy(
+                    alpha = ShadeGlassStyle.qsInactiveAlpha(isDark)
+                )
+            } else {
+                LocalAndroidColorScheme.current.surfaceEffect1
+            }
         }
     )
     val iconTint by animateColorAsState(
@@ -444,6 +491,12 @@ private fun drawAutoBrightnessButton(
             .size(52.dp)
             .clip(CircleShape)
             .background(backgroundColor)
+            .glassOpticalOverlay(
+                shape = CircleShape,
+                isActive = autoMode,
+                isDark = isDark,
+                enabled = blurEnabled,
+            )
     ) {
         Icon(
             painter = painterResource(painterRes),
